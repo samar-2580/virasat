@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* ---------- Global Theme ---------- */
+
+:root {
+  --primary: #2563eb;
+  --success: #16a34a;
+  --warning: #f59e0b;
+  --danger: #dc2626;
+
+  --background: #f8fafc;
+  --card: #ffffff;
+
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: Inter, system-ui, sans-serif;
+  background: var(--background);
+  color: var(--text-primary);
+}
+
+* {
+  box-sizing: border-box;
+}
