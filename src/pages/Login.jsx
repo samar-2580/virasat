@@ -1,54 +1,164 @@
 // src/pages/Login.jsx
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ShieldAlert, ArrowRight } from 'lucide-react';
+import { api } from '../services/api';
+import { Button } from '../components/ui/Button';
 
 export default function Login() {
-  const navigate = useNavigate();
-  // Using useState to track form inputs
+  const [isRegister, setIsRegister] = useState(false);
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
 
-  const handleLogin = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    console.log("Logging in with:", email, password);
-    navigate('/dashboard');
+    setError('');
+    setSuccessMessage('');
+    setLoading(true);
+
+    try {
+      if (isRegister) {
+        // --- REGISTRATION PIPELINE ---
+        await api.auth.register({ 
+          name: name,
+          email: email, 
+          password: password 
+        });
+        
+        setSuccessMessage('Account created successfully! You can now sign in.');
+        setIsRegister(false);
+        setName('');
+        setPassword('');
+      } else {
+        // --- LOGIN PIPELINE ---
+        // FastAPI OAuth2 expects URL-Encoded Form Data keys ('username' and 'password')
+        const formData = new URLSearchParams();
+        formData.append('username', email);
+        formData.append('password', password);
+
+        const response = await api.auth.login(formData, {
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+          }
+        });
+
+        if (response.data?.access_token) {
+          // Store the JWT token securely in localStorage for authentication persistence
+          localStorage.setItem('virasat_token', response.data.access_token);
+          navigate('/dashboard');
+        } else {
+          setError('Authentication failed. No access token returned.');
+        }
+      }
+    } catch (err) {
+      console.error('--- FULL API ERROR ---', err);
+      
+      if (!err.response) {
+        setError('Network error: Cannot reach backend server. Check your connection.');
+        return;
+      }
+
+      const backendDetail = err.response?.data?.detail;
+      // Handle structured FastAPI 422 Validation Arrays gracefully
+      if (Array.isArray(backendDetail)) {
+        const validationErrors = backendDetail
+          .map(e => `${e.loc[e.loc.length - 1]}: ${e.msg}`)
+          .join(', ');
+        setError(`Validation Error: ${validationErrors}`);
+      } else {
+        setError(backendDetail || 'An authentication processing error occurred.');
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-6 font-['Inter']">
-      <div className="w-full max-w-md bg-white p-8 rounded-[32px] shadow-xl border border-gray-100">
-        <div className="flex items-center gap-2 text-[#0F766E] font-bold text-xl mb-8 justify-center">
-          <ShieldAlert size={24} /> Virasat
+    <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] font-['Inter'] px-4">
+      <div className="w-full max-w-md bg-white border border-gray-100 rounded-3xl p-8 shadow-sm">
+        <div className="text-center mb-8">
+          <h2 className="text-3xl font-black text-[#111827]">
+            {isRegister ? 'Create an account' : 'Welcome back'}
+          </h2>
+          <p className="text-sm text-gray-500 mt-2">
+            {isRegister ? 'Sign up to protect your business continuity' : 'Sign in to manage your business continuity'}
+          </p>
         </div>
-        <h2 className="text-2xl font-bold text-gray-900 mb-2">Welcome back</h2>
-        <p className="text-gray-500 mb-8">Enter your credentials to access your business.</p>
 
-        <form onSubmit={handleLogin} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {successMessage && (
+            <div className="p-4 bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm rounded-xl font-medium">
+              {successMessage}
+            </div>
+          )}
+
+          {error && (
+            <div className="p-4 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl font-medium">
+              {error}
+            </div>
+          )}
+
+          {/* Render Name Field ONLY during registration view */}
+          {isRegister && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Full Name</label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required={isRegister}
+                className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all text-sm"
+                placeholder="John Doe"
+              />
+            </div>
+          )}
+
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-            <input 
-              type="email" 
+            <label className="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
+            <input
+              type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#0F766E]/20 outline-none" 
-              required 
+              required
+              className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all text-sm"
+              placeholder="you@example.com"
             />
           </div>
+
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
-            <input 
-              type="password" 
+            <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
+            <input
+              type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#0F766E]/20 outline-none" 
-              required 
+              required
+              className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all text-sm"
+              placeholder="••••••••"
             />
           </div>
-          <button type="submit" className="w-full flex items-center justify-center gap-2 bg-[#0F766E] text-white py-3.5 rounded-xl font-bold hover:bg-[#0d635c] transition-all">
-            Sign In <ArrowRight size={18} />
-          </button>
+
+          <Button type="submit" className="w-full py-3" disabled={loading}>
+            {loading ? 'Processing...' : isRegister ? 'Register Account' : 'Sign In'}
+          </Button>
         </form>
+
+        <div className="text-center mt-6">
+          <button
+            type="button"
+            onClick={() => {
+              setIsRegister(!isRegister);
+              setError('');
+              setSuccessMessage('');
+            }}
+            className="text-sm font-medium text-[#0F766E] hover:underline"
+          >
+            {isRegister ? 'Already have an account? Sign In' : "Don't have an account? Register"}
+          </button>
+        </div>
       </div>
     </div>
   );
