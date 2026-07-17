@@ -33,42 +33,34 @@ export default function AIMemory() {
     return err.message || 'Failed to sync with continuity matrix.';
   };
 
-  // Fetch the Live Engine Summary and Metrics
   const fetchMemoryState = useCallback(async () => {
     try {
       setLoadingInitial(true);
-      const response = await api.memory.get(); 
-      
+      const response = await api.memory.get();
       const data = response.data || response;
-      
+
       if (Array.isArray(data)) {
         setMemories(data);
       } else if (data.memories || data.history) {
         setMemories(data.memories || data.history);
-        if (data.metrics) setMetrics(data.metrics);
+      }
+      
+      if (data.metrics) {
+        setMetrics(data.metrics);
       }
     } catch (err) {
       console.error("Failed to fetch AI memory state:", err);
-      setMemories([
-        {
-          raw_text: "Today ram updated the Vercel production deployment and successfully reconnected the Supabase transaction pooler on port 6543.",
-          structured: { action: "update", amount: null, method: null, customer: null },
-          date: new Date().toISOString()
-        },
-        {
-          raw_text: "Sharma Hardware paid ₹15000 cash advance today.",
-          structured: { action: "payment", amount: 15000, method: "advance", customer: "Sharma Hardware" },
-          date: new Date(Date.now() - 86400000).toISOString()
-        }
-      ]);
+      // 📑 Clear the fallback arrays so it reflects the actual database status
+      setMemories([]);
       setMetrics({
-        total_customers: 5,
-        total_orders: 9,
-        estimated_inventory_valuation: 46875
+        total_customers: 0,
+        total_orders: 0,
+        estimated_inventory_valuation: 0
       });
     } finally {
       setLoadingInitial(false);
     }
+  
   }, []);
 
   useEffect(() => {
