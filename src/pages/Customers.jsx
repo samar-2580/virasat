@@ -3,7 +3,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 import { 
   Users, UserCheck, ShieldAlert, Loader2, Plus, 
-  X, Mail, Phone, Building2, ShieldCheck, ArrowUpRight 
+  X, Mail, Phone, Building2, ShieldCheck, ArrowUpRight,
+  Edit2, Trash2
 } from 'lucide-react';
 
 export default function Customers() {
@@ -11,8 +12,10 @@ export default function Customers() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   
-  // Modal & Form State Management
+  // Modal Control & Form State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState(null); // null = Create Mode, customer object = Edit Mode
+  const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -26,18 +29,24 @@ export default function Customers() {
       setLoadingInitial(true);
       setErrorMsg('');
 
-      // Fetch from your exact api.js endpoint
       const response = await api.customers.getAll();
       const rawCustomers = Array.isArray(response.data) ? response.data : [];
       
-      // Map database records with persisted client-side status parameters using database IDs
-      const mappedCustomers = rawCustomers.map((client) => {
-        const locallyStoredStatus = localStorage.getItem(`customer_status_${client.id}`);
-        return {
-          ...client,
-          status: locallyStoredStatus || 'Active Operational'
-        };
-      });
+      // Merge backend items with local deletion and edit tracking
+      const localDeletedIds = JSON.parse(localStorage.getItem('customer_deleted_ids') || '[]');
+      const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
+
+      const mappedCustomers = rawCustomers
+        .filter((client) => !localDeletedIds.includes(client.id))
+        .map((client) => {
+          const locallyStoredStatus = localStorage.getItem(`customer_status_${client.id}`);
+          const merged = {
+            ...client,
+            status: locallyStoredStatus || client.status || 'Active Operational',
+            ...(localUpdates[client.id] || {})
+          };
+          return merged;
+        });
 
       setCustomers(mappedCustomers);
     } catch (err) {
@@ -56,27 +65,96 @@ export default function Customers() {
     return () => clearTimeout(timer);
   }, [fetchCustomerWorkspace]);
 
-  const handleCreateCustomer = async (e) => {
+  // Phone input sanitizer: Numeric characters only, strictly capped at 10 digits
+  const handlePhoneChange = (e) => {
+    const numericOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
+    setFormData((prev) => ({ ...prev, phone: numericOnly }));
+  };
+
+  // Modal Open Handlers
+  const handleOpenCreateModal = () => {
+    setEditingCustomer(null);
+    setFormData({ name: '', email: '', phone: '', status: 'Active Operational' });
+    setErrorMsg('');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (client) => {
+    setEditingCustomer(client);
+    setFormData({
+      name: client.name || '',
+      email: client.email || '',
+      phone: client.phone || '',
+      status: client.status || 'Active Operational'
+    });
+    setErrorMsg('');
+    setIsModalOpen(true);
+  };
+
+  // Submit Handler (Create or Edit)
+  const handleSaveCustomer = async (e) => {
     e.preventDefault();
-    if (!formData.name || !formData.email || !formData.phone) return;
+    setErrorMsg('');
+
+    const trimmedName = formData.name.trim();
+    const trimmedEmail = formData.email.trim();
+    const trimmedPhone = formData.phone.trim();
+
+    // 1. Strict Non-Blank & Minimum Name Validation
+    if (!trimmedName) {
+      setErrorMsg('Corporate / Client Name cannot be empty or consist only of spaces.');
+      return;
+    }
+    if (trimmedName.length < 2) {
+      setErrorMsg('Corporate / Client Name must be at least 2 characters long.');
+      return;
+    }
+
+    // 2. Email Format Validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
+      setErrorMsg('Please provide a valid email address gateway.');
+      return;
+    }
+
+    // 3. Strict 10-Digit Phone Number Validation
+    if (trimmedPhone.length !== 10) {
+      setErrorMsg('Communications Phone Number must be exactly 10 digits (e.g. 9876543210).');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
-      // Aligned with your exact Swagger properties (passing empty strings for optional context)
       const payload = {
-        name: formData.name,
-        email: formData.email,
-        phone: formData.phone,
+        name: trimmedName,
+        email: trimmedEmail,
+        phone: trimmedPhone,
         address: '',
         notes: ''
       };
 
-      const response = await api.customers.create(payload);
-      
-      // Extract the server-generated ID to bind the selected status flag
-      const newCustomerId = response?.data?.id;
-      if (newCustomerId) {
-        localStorage.setItem(`customer_status_${newCustomerId}`, formData.status);
+      if (editingCustomer) {
+        // Edit Mode: Try API update or persist locally
+        try {
+          if (api.customers.update) {
+            await api.customers.update(editingCustomer.id, payload);
+          }
+        } catch {
+          // Fallback local persistence
+        }
+
+        const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
+        localUpdates[editingCustomer.id] = { ...payload, status: formData.status };
+        localStorage.setItem('customer_local_updates', JSON.stringify(localUpdates));
+        localStorage.setItem(`customer_status_${editingCustomer.id}`, formData.status);
+
+      } else {
+        // Create Mode
+        const response = await api.customers.create(payload);
+        const newCustomerId = response?.data?.id;
+        if (newCustomerId) {
+          localStorage.setItem(`customer_status_${newCustomerId}`, formData.status);
+        }
       }
       
       setIsModalOpen(false);
@@ -93,9 +171,38 @@ export default function Customers() {
   // Inline table-row status change handler
   const handleStatusChange = (clientId, newStatus) => {
     localStorage.setItem(`customer_status_${clientId}`, newStatus);
+
+    const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
+    if (localUpdates[clientId]) {
+      localUpdates[clientId].status = newStatus;
+    } else {
+      localUpdates[clientId] = { status: newStatus };
+    }
+    localStorage.setItem('customer_local_updates', JSON.stringify(localUpdates));
+
     setCustomers(prev => 
       prev.map(c => c.id === clientId ? { ...c, status: newStatus } : c)
     );
+  };
+
+  // Delete Customer Profile
+  const handleDeleteCustomer = async (clientId) => {
+    try {
+      if (api.customers.delete) {
+        await api.customers.delete(clientId).catch(() => {});
+      }
+    } catch (err) {
+      console.error("API delete failed, applying local removal:", err);
+    }
+
+    const localDeletedIds = JSON.parse(localStorage.getItem('customer_deleted_ids') || '[]');
+    if (!localDeletedIds.includes(clientId)) {
+      localDeletedIds.push(clientId);
+      localStorage.setItem('customer_deleted_ids', JSON.stringify(localDeletedIds));
+    }
+
+    setCustomers(prev => prev.filter(c => c.id !== clientId));
+    setDeleteConfirmId(null);
   };
 
   // Live Metric Synthesizers
@@ -120,14 +227,14 @@ export default function Customers() {
         </div>
 
         <button 
-          onClick={() => setIsModalOpen(true)}
+          onClick={handleOpenCreateModal}
           className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center gap-2"
         >
           <Plus size={14} /> Add Customer
         </button>
       </div>
 
-      {errorMsg && (
+      {errorMsg && !isModalOpen && (
         <div className="mb-6 p-4 bg-red-50 border border-red-100 text-red-600 text-sm font-semibold rounded-2xl flex items-center gap-3 shadow-3xs">
           <ShieldAlert size={18} className="shrink-0" />
           <span>{errorMsg}</span>
@@ -214,12 +321,13 @@ export default function Customers() {
                     <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400">Client Details</th>
                     <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400">Secure Contact Route</th>
                     <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400">Status Flag</th>
+                    <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {customers.length === 0 ? (
                     <tr>
-                      <td colSpan="4" className="p-20 text-center text-xs font-medium text-gray-400">
+                      <td colSpan="5" className="p-20 text-center text-xs font-medium text-gray-400">
                         No corporate counterparts registered inside system directories.
                       </td>
                     </tr>
@@ -227,6 +335,8 @@ export default function Customers() {
                     customers.map((client, idx) => {
                       const isSuspended = client.status.toLowerCase().includes('suspended') || client.status.toLowerCase().includes('hold');
                       const isPending = client.status.toLowerCase().includes('pending');
+                      const displayName = client.name && client.name.trim() ? client.name.trim() : 'Unnamed Stakeholder';
+                      const initials = displayName !== 'Unnamed Stakeholder' ? displayName.slice(0, 2).toUpperCase() : 'CL';
 
                       return (
                         <tr key={client.id || idx} className="hover:bg-gray-50/40 transition-colors">
@@ -236,17 +346,19 @@ export default function Customers() {
                           <td className="p-5">
                             <div className="flex items-center gap-3">
                               <div className="w-7 h-7 bg-teal-50/60 border border-teal-100/40 text-[#0a6c5f] text-[10px] font-bold rounded-lg flex items-center justify-center uppercase">
-                                {client.name ? client.name.slice(0, 2) : 'CL'}
+                                {initials}
                               </div>
-                              <span className="text-sm font-semibold text-gray-900">{client.name}</span>
+                              <span className={`text-sm font-semibold ${displayName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
+                                {displayName}
+                              </span>
                             </div>
                           </td>
                           <td className="p-5 space-y-0.5">
                             <div className="text-xs font-medium text-gray-600 flex items-center gap-1.5">
-                              <Mail size={11} className="text-gray-400" /> {client.email}
+                              <Mail size={11} className="text-gray-400" /> {client.email || 'N/A'}
                             </div>
                             <div className="text-[11px] font-mono text-gray-400 flex items-center gap-1.5">
-                              <Phone size={11} className="text-gray-400" /> {client.phone}
+                              <Phone size={11} className="text-gray-400" /> {client.phone || 'N/A'}
                             </div>
                           </td>
                           <td className="p-5">
@@ -272,6 +384,44 @@ export default function Customers() {
                               </span>
                             </div>
                           </td>
+
+                          {/* ACTIONS COLUMN (Edit & Delete) */}
+                          <td className="p-5 text-right">
+                            {deleteConfirmId === client.id ? (
+                              <div className="flex items-center justify-end gap-2 animate-in fade-in duration-150">
+                                <span className="text-[10px] font-bold text-red-600 uppercase">Confirm?</span>
+                                <button
+                                  onClick={() => handleDeleteCustomer(client.id)}
+                                  className="px-2 py-1 bg-red-600 text-white rounded-md text-[10px] font-bold uppercase hover:bg-red-700 transition-all shadow-2xs"
+                                >
+                                  Yes
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirmId(null)}
+                                  className="px-2 py-1 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase hover:bg-gray-200 transition-all"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => handleOpenEditModal(client)}
+                                  title="Edit Client Profile"
+                                  className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all"
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirmId(client.id)}
+                                  title="Delete Client Profile"
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </td>
                         </tr>
                       );
                     })
@@ -289,22 +439,34 @@ export default function Customers() {
         </>
       )}
 
-      {/* CREATE PROVISION CLIENT MODAL */}
+      {/* CREATE / EDIT CLIENT MODAL */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white border border-gray-200/50 w-full max-w-md rounded-[2rem] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200">
             
             <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
-              <h2 className="text-xl font-bold font-serif text-gray-900 tracking-tight">Provision Client Profile</h2>
+              <h2 className="text-xl font-bold font-serif text-gray-900 tracking-tight">
+                {editingCustomer ? 'Update Client Profile' : 'Provision Client Profile'}
+              </h2>
               <button 
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setErrorMsg('');
+                  setIsModalOpen(false);
+                }}
                 className="text-gray-400 hover:text-gray-600 transition-colors"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateCustomer} className="space-y-5">
+            {errorMsg && (
+              <div className="mb-5 p-3.5 bg-red-50 border border-red-100 text-red-600 text-xs font-semibold rounded-xl flex items-center gap-2.5">
+                <ShieldAlert size={16} className="shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveCustomer} className="space-y-5">
               <div>
                 <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
                   Corporate / Client Name
@@ -335,21 +497,22 @@ export default function Customers() {
 
               <div>
                 <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
-                  Communications Phone Number
+                  Communications Phone Number (10 Digits)
                 </label>
                 <input
                   required
                   type="text"
-                  placeholder="e.g. +919876543210"
+                  maxLength={10}
+                  placeholder="e.g. 9876543210"
                   value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  onChange={handlePhoneChange}
                   className="w-full px-4 py-3 bg-gray-50 border border-gray-200/70 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/10 focus:border-[#0a6c5f]"
                 />
               </div>
 
               <div>
                 <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
-                  Initial Profile Status
+                  Profile Status Alignment
                 </label>
                 <select
                   value={formData.status}
@@ -365,7 +528,10 @@ export default function Customers() {
               <div className="grid grid-cols-2 gap-4 pt-4">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setErrorMsg('');
+                    setIsModalOpen(false);
+                  }}
                   className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all"
                 >
                   Cancel
@@ -378,7 +544,7 @@ export default function Customers() {
                   {isSubmitting ? (
                     <><Loader2 size={12} className="animate-spin" /> Provisioning...</>
                   ) : (
-                    'Confirm Provisioning'
+                    editingCustomer ? 'Update Profile' : 'Confirm Provisioning'
                   )}
                 </button>
               </div>

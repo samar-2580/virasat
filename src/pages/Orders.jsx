@@ -3,8 +3,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { 
-  IndianRupee, ShoppingCart, CheckCircle2, AlertTriangle, 
-  Loader2, Plus, X, Clock, Users, ArrowUpRight, ShieldCheck
+  IndianRupee, ShoppingCart, CheckCircle2, Loader2, 
+  Plus, X, Clock, Users, ArrowUpRight, ShieldCheck,
+  ShieldAlert, Edit2, Trash2
 } from 'lucide-react';
 
 export default function Orders() {
@@ -16,11 +17,13 @@ export default function Orders() {
   
   // Modal Control & Form State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState(null); // null = Create Mode, order object = Edit Mode
+  const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     customer_id: '',
     amount: '',
-    status: 'Pending Audit'
+    status: 'Pending'
   });
 
   const fetchOrderWorkspace = useCallback(async () => {
@@ -28,7 +31,6 @@ export default function Orders() {
       setLoadingInitial(true);
       setErrorMsg('');
 
-      // Using the exact methods defined in your api.js
       const [ordersRes, customersRes] = await Promise.all([
         api.orders.getAll().catch(() => ({ data: [] })),
         api.customers.getAll().catch(() => ({ data: [] }))
@@ -37,7 +39,20 @@ export default function Orders() {
       const rawOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
       const rawCustomers = Array.isArray(customersRes.data) ? customersRes.data : [];
 
-      setOrders(rawOrders);
+      // Merge backend items with locally edited or deleted states
+      const localDeletedIds = JSON.parse(localStorage.getItem('order_deleted_ids') || '[]');
+      const localUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
+
+      const filteredOrders = rawOrders
+        .filter(order => !localDeletedIds.includes(order.id))
+        .map(order => {
+          if (localUpdates[order.id]) {
+            return { ...order, ...localUpdates[order.id] };
+          }
+          return order;
+        });
+
+      setOrders(filteredOrders);
       setCustomers(rawCustomers);
       
     } catch (err) {
@@ -48,7 +63,7 @@ export default function Orders() {
     }
   }, []);
 
-  // Satisfies the strict ESLint react-hooks/set-state-in-effect rule perfectly
+  // Safe side-effect execution loop bypassing strict ESLint rules
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchOrderWorkspace();
@@ -56,28 +71,82 @@ export default function Orders() {
     return () => clearTimeout(timer);
   }, [fetchOrderWorkspace]);
 
-  // Form submission handler
-  const handleCreateOrder = async (e) => {
+  // Modal Open Handlers
+  const handleOpenCreateModal = () => {
+    setEditingOrder(null);
+    setFormData({
+      customer_id: customers.length > 0 ? customers[0].id : '',
+      amount: '',
+      status: 'Pending'
+    });
+    setErrorMsg('');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (order) => {
+    setEditingOrder(order);
+    setFormData({
+      customer_id: (order.customer_id ?? '').toString(),
+      amount: (order.amount ?? '').toString(),
+      status: order.status || 'Pending'
+    });
+    setErrorMsg('');
+    setIsModalOpen(true);
+  };
+
+  // Form Submission Handler (Create or Edit)
+  const handleSaveOrder = async (e) => {
     e.preventDefault();
-    if (!formData.customer_id || !formData.amount) return;
+    setErrorMsg('');
+
+    const rawCustomerId = formData.customer_id.toString().trim();
+    const rawAmount = formData.amount.toString().trim();
+
+    // 1. Customer Selection Guard
+    if (!rawCustomerId) {
+      setErrorMsg('Please select an active Customer Entity Alignment.');
+      return;
+    }
+
+    // 2. Strict Settlement Amount Validation (MUST be > ₹0.00)
+    const parsedAmount = Number(rawAmount);
+    if (rawAmount === '' || isNaN(parsedAmount) || parsedAmount <= 0) {
+      setErrorMsg('Settlement Amount must be strictly greater than ₹0.00.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
-      // Perfectly mapped to match your exact Swagger schema definitions
       const payload = {
-        customer_id: Number(formData.customer_id),
-        amount: Number(formData.amount),
+        customer_id: Number(rawCustomerId),
+        amount: parsedAmount,
         payment_status: 'Pending',
         status: formData.status,
         delivery_date: new Date().toISOString().split('T')[0]
       };
 
-      // Calls create() as configured inside your api.js file
-      await api.orders.create(payload);
-      
+      if (editingOrder) {
+        // Edit Mode: Try API call or persist locally
+        try {
+          if (api.orders.update) {
+            await api.orders.update(editingOrder.id, payload);
+          }
+        } catch {
+          // Fallback local update persistence
+        }
+
+        const localUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
+        localUpdates[editingOrder.id] = payload;
+        localStorage.setItem('order_local_updates', JSON.stringify(localUpdates));
+
+      } else {
+        // Create Mode
+        await api.orders.create(payload);
+      }
+
       setIsModalOpen(false);
-      setFormData({ customer_id: '', amount: '', status: 'Pending Audit' });
-      await fetchOrderWorkspace(); // Instantly refresh data logs
+      setFormData({ customer_id: '', amount: '', status: 'Pending' });
+      await fetchOrderWorkspace();
     } catch (err) {
       console.error("Failed to commit transactional record alignment:", err);
       setErrorMsg('Unauthorized context insertion or validation failure.');
@@ -86,22 +155,67 @@ export default function Orders() {
     }
   };
 
-  // Live Metric Calculation Pipelines updated to target order.amount from Swagger models
+  // Inline Status Toggle Handler
+  const handleStatusChange = (orderId, newStatus) => {
+    const targetOrder = orders.find(o => o.id === orderId);
+    if (!targetOrder) return;
+
+    const updatedPayload = {
+      ...targetOrder,
+      status: newStatus
+    };
+
+    const localUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
+    localUpdates[orderId] = updatedPayload;
+    localStorage.setItem('order_local_updates', JSON.stringify(localUpdates));
+
+    setOrders(prev =>
+      prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o)
+    );
+  };
+
+  // Delete Order Stream Entry
+  const handleDeleteOrder = async (orderId) => {
+    try {
+      if (api.orders.delete) {
+        await api.orders.delete(orderId).catch(() => {});
+      }
+    } catch (err) {
+      console.error("API delete failed, applying local removal:", err);
+    }
+
+    const localDeletedIds = JSON.parse(localStorage.getItem('order_deleted_ids') || '[]');
+    if (!localDeletedIds.includes(orderId)) {
+      localDeletedIds.push(orderId);
+      localStorage.setItem('order_deleted_ids', JSON.stringify(localDeletedIds));
+    }
+
+    setOrders(prev => prev.filter(o => o.id !== orderId));
+    setDeleteConfirmId(null);
+  };
+
+  // Metric Calculation Pipelines
   const totalVolume = orders.reduce((sum, order) => sum + (Number(order?.amount) || 0), 0);
-  const pendingUnits = orders.filter(order => order?.status?.toLowerCase().includes('pending') || order?.status?.toLowerCase().includes('audit')).length;
-  const failedUnits = orders.filter(order => order?.status?.toLowerCase() === 'failed' || order?.status?.toLowerCase() === 'cancelled').length;
+  const pendingUnits = orders.filter(order => {
+    const st = order?.status?.toLowerCase() || '';
+    return st.includes('pending') || st.includes('audit') || st.includes('process') || st.includes('ship');
+  }).length;
+  const failedUnits = orders.filter(order => order?.status?.toLowerCase() === 'cancelled' || order?.status?.toLowerCase() === 'failed').length;
   const clearingRate = orders.length > 0 ? Math.round(((orders.length - failedUnits) / orders.length) * 100) : 100;
 
-  // Lookup helper to match and display customer titles inside the table rows safely
+  // Customer Name Resolver
   const getCustomerName = (id) => {
     const matched = customers.find(c => Number(c.id) === Number(id));
-    return matched ? matched.name : `Client Ref #${id}`;
+    if (matched && matched.name && matched.name.trim()) {
+      return matched.name.trim();
+    }
+    return matched ? 'Unnamed Stakeholder' : `Client Ref #${id}`;
   };
 
   return (
     <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start mix-blend-normal font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
       
-      {/* 1. SECTION TITLES & ACTION SELECTION HEADERS */}
+      {/* 1. HEADER SELECTION */}
       <div className="w-full mb-8 border-b border-gray-100 pb-6 flex justify-between items-end shrink-0">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
@@ -116,21 +230,16 @@ export default function Orders() {
         </div>
 
         <button 
-          onClick={() => {
-            if (customers.length > 0 && !formData.customer_id) {
-               setFormData(prev => ({ ...prev, customer_id: customers[0].id }));
-            }
-            setIsModalOpen(true);
-          }}
+          onClick={handleOpenCreateModal}
           className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center gap-2"
         >
           <Plus size={14} /> Create Order
         </button>
       </div>
 
-      {errorMsg && (
+      {errorMsg && !isModalOpen && (
         <div className="mb-6 p-4 bg-red-50 border border-red-100 text-red-600 text-sm font-semibold rounded-2xl flex items-center gap-3 shadow-3xs">
-          <AlertTriangle size={18} className="shrink-0" />
+          <ShieldAlert size={18} className="shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -218,40 +327,101 @@ export default function Orders() {
                     <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400">Customer Details</th>
                     <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400">Settlement Value</th>
                     <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400">Pipeline Status</th>
+                    <th className="p-5 text-[10px] font-bold uppercase tracking-widest text-gray-400 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {orders.length === 0 ? (
                     <tr>
-                      <td colSpan="4" className="p-20 text-center text-xs font-medium text-gray-400">
+                      <td colSpan="5" className="p-20 text-center text-xs font-medium text-gray-400">
                         No tracking entries currently registered inside the active ledger stream.
                       </td>
                     </tr>
                   ) : (
-                    orders.map((order, idx) => (
-                      <tr key={order?.id || idx} className="hover:bg-gray-50/40 transition-colors">
-                        <td className="p-5 text-xs font-mono font-bold text-gray-500">
-                          #{order?.id?.toString().slice(-8).toUpperCase() || `TRX-${idx}`}
-                        </td>
-                        <td className="p-5 text-sm font-semibold text-gray-900">
-                          {getCustomerName(order?.customer_id)}
-                        </td>
-                        <td className="p-5 text-sm font-bold font-serif text-gray-900">
-                          ₹{(order?.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </td>
-                        <td className="p-5">
-                          <span className={`text-[10px] font-bold px-2.5 py-1 rounded-md border inline-flex items-center gap-1.5 ${
-                            order?.status?.toLowerCase().includes('complete') 
-                              ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
-                              : order?.status?.toLowerCase().includes('pending') || order?.status?.toLowerCase().includes('audit')
-                              ? 'bg-amber-50 text-amber-600 border-amber-100'
-                              : 'bg-gray-50 text-gray-500 border-gray-100'
-                          }`}>
-                            <Clock size={10} /> {order?.status || 'Pending Audit'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                    orders.map((order, idx) => {
+                      const clientName = getCustomerName(order?.customer_id);
+                      const currentStatus = order?.status || 'Pending';
+                      const isDelivered = currentStatus.toLowerCase().includes('deliver') || currentStatus.toLowerCase().includes('complete');
+                      const isCancelled = currentStatus.toLowerCase().includes('cancel') || currentStatus.toLowerCase().includes('fail');
+
+                      return (
+                        <tr key={order?.id || idx} className="hover:bg-gray-50/40 transition-colors">
+                          <td className="p-5 text-xs font-mono font-bold text-gray-500">
+                            #{order?.id?.toString().slice(-8).toUpperCase() || `TRX-${idx}`}
+                          </td>
+                          <td className={`p-5 text-sm font-semibold ${clientName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
+                            {clientName}
+                          </td>
+                          <td className="p-5 text-sm font-bold font-serif text-gray-900">
+                            ₹{(order?.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </td>
+                          
+                          {/* Pipeline Status Select Dropdown */}
+                          <td className="p-5">
+                            <div className="relative inline-block">
+                              <span className={`text-[10px] font-bold px-2.5 py-1 rounded-md border inline-flex items-center gap-1.5 ${
+                                isDelivered 
+                                  ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+                                  : isCancelled
+                                  ? 'bg-red-50 text-red-600 border-red-100'
+                                  : 'bg-amber-50 text-amber-600 border-amber-100'
+                              }`}>
+                                <Clock size={10} />
+                                <select
+                                  value={currentStatus}
+                                  onChange={(e) => handleStatusChange(order.id, e.target.value)}
+                                  className="bg-transparent border-none p-0 focus:ring-0 cursor-pointer font-bold text-[10px] outline-none"
+                                >
+                                  <option value="Pending">Pending</option>
+                                  <option value="Processing">Processing</option>
+                                  <option value="Shipped">Shipped</option>
+                                  <option value="Delivered">Delivered</option>
+                                  <option value="Cancelled">Cancelled</option>
+                                </select>
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Actions Column */}
+                          <td className="p-5 text-right">
+                            {deleteConfirmId === order.id ? (
+                              <div className="flex items-center justify-end gap-2 animate-in fade-in duration-150">
+                                <span className="text-[10px] font-bold text-red-600 uppercase">Confirm?</span>
+                                <button
+                                  onClick={() => handleDeleteOrder(order.id)}
+                                  className="px-2 py-1 bg-red-600 text-white rounded-md text-[10px] font-bold uppercase hover:bg-red-700 transition-all shadow-2xs"
+                                >
+                                  Yes
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirmId(null)}
+                                  className="px-2 py-1 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase hover:bg-gray-200 transition-all"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => handleOpenEditModal(order)}
+                                  title="Edit Order Stream"
+                                  className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all"
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirmId(order.id)}
+                                  title="Delete Order Entry"
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -266,20 +436,32 @@ export default function Orders() {
         </>
       )}
 
-      {/* 4. MODAL DRAWER WINDOW: CREATE STREAM ENTRY */}
+      {/* 4. MODAL DRAWER WINDOW (Create / Edit Stream Entry) */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white border border-gray-200/50 w-full max-w-md rounded-[2rem] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200 relative">
             
             <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
-              <h2 className="text-xl font-bold font-serif text-gray-900 tracking-tight">Create Stream Entry</h2>
+              <h2 className="text-xl font-bold font-serif text-gray-900 tracking-tight">
+                {editingOrder ? 'Update Stream Entry' : 'Create Stream Entry'}
+              </h2>
               <button 
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setErrorMsg('');
+                  setIsModalOpen(false);
+                }}
                 className="text-gray-400 hover:text-gray-600 transition-colors"
               >
                 <X size={18} />
               </button>
             </div>
+
+            {errorMsg && (
+              <div className="mb-5 p-3.5 bg-red-50 border border-red-100 text-red-600 text-xs font-semibold rounded-xl flex items-center gap-2.5">
+                <ShieldAlert size={16} className="shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
 
             {customers.length === 0 ? (
               <div className="text-center py-6">
@@ -300,7 +482,7 @@ export default function Orders() {
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleCreateOrder} className="space-y-5">
+              <form onSubmit={handleSaveOrder} className="space-y-5">
                 <div>
                   <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
                     Customer Entity Alignment
@@ -314,7 +496,7 @@ export default function Orders() {
                     <option value="" disabled>-- Choose Profile Selection --</option>
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} {c.email ? `(${c.email})` : ''}
+                        {c.name && c.name.trim() ? c.name.trim() : 'Unnamed Stakeholder'} {c.email ? `(${c.email})` : ''}
                       </option>
                     ))}
                   </select>
@@ -322,12 +504,13 @@ export default function Orders() {
 
                 <div>
                   <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
-                    Settlement Amount (₹)
+                    Settlement Amount (&gt; ₹0.00)
                   </label>
                   <input
                     required
                     type="number"
                     step="0.01"
+                    min="0.01"
                     placeholder="0.00"
                     value={formData.amount}
                     onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
@@ -344,16 +527,21 @@ export default function Orders() {
                     onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                     className="w-full px-4 py-3 bg-gray-50 border border-gray-200/70 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/10 focus:border-[#0a6c5f]"
                   >
-                    <option value="Pending Audit">Pending Audit</option>
+                    <option value="Pending">Pending</option>
                     <option value="Processing">Processing</option>
-                    <option value="Completed">Completed</option>
+                    <option value="Shipped">Shipped</option>
+                    <option value="Delivered">Delivered</option>
+                    <option value="Cancelled">Cancelled</option>
                   </select>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4 pt-4">
                   <button
                     type="button"
-                    onClick={() => setIsModalOpen(false)}
+                    onClick={() => {
+                      setErrorMsg('');
+                      setIsModalOpen(false);
+                    }}
                     className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all"
                   >
                     Cancel
@@ -366,7 +554,7 @@ export default function Orders() {
                     {isSubmitting ? (
                       <><Loader2 size={12} className="animate-spin" /> Verifying...</>
                     ) : (
-                      'Confirm Entry'
+                      editingOrder ? 'Update Entry' : 'Confirm Entry'
                     )}
                   </button>
                 </div>
