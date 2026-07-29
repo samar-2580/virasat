@@ -5,28 +5,10 @@ import {
   Users, UserCheck, ShieldCheck, Mail, Phone, RefreshCw, 
   Edit2, Trash2, Plus, X, Lock, Key, FileText, Eye, EyeOff,
   Loader2, ShieldAlert, CheckCircle2, UserX, AlertCircle,
-  Shield, Building2
+  Shield, Building2, AlertTriangle
 } from 'lucide-react';
 
-const getActiveUserId = () => {
-  try {
-    const userStr = localStorage.getItem('user') || localStorage.getItem('currentUser') || localStorage.getItem('authUser');
-    if (userStr) {
-      const parsed = JSON.parse(userStr);
-      if (parsed.email) return parsed.email.toLowerCase();
-      if (parsed.id) return String(parsed.id);
-    }
-    const email = localStorage.getItem('email') || localStorage.getItem('user_email');
-    if (email) return email.toLowerCase();
-  } catch (e) {
-    console.warn("User ID detection fallback:", e);
-  }
-  return 'active_session';
-};
-
 export default function Nominee() {
-  const activeUserId = getActiveUserId();
-
   const [nominees, setNominees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -35,9 +17,13 @@ export default function Nominee() {
   // Emergency Vault Protocol State
   const [showPin, setShowPin] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [isSavingVault, setIsSavingVault] = useState(false);
+  
+  // Vault configuration status (False if no custom PIN is set in the DB)
+  const [isVaultConfigured, setIsVaultConfigured] = useState(false);
   
   const [vaultConfig, setVaultConfig] = useState({
-    securityPin: '4012',
+    securityPin: '', // No default - User must explicitly set this
     accessProtocol: 'Instant PIN Access',
     sopNotes: '',
     bankAccountRef: '',
@@ -50,7 +36,6 @@ export default function Nominee() {
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Form State
   const [formData, setFormData] = useState({
     name: '',
     relationship: '',
@@ -59,22 +44,21 @@ export default function Nominee() {
     role: ''
   });
 
-  // Sanitizes raw SQL tracebacks out of the UI
   const extractErrorMessage = (err) => {
     const detail = err?.response?.data?.detail;
     if (typeof detail === 'string') {
-      if (detail.includes('psycopg2') || detail.includes('UndefinedColumn') || detail.includes('SQL') || detail.includes('user_id')) {
-        return 'Database Connection Notice: Please ensure server database migrations have finished running.';
+      if (detail.includes('psycopg2') || detail.includes('UndefinedColumn') || detail.includes('SQL')) {
+        return 'Database Connection Notice: Please verify backend service migrations.';
       }
       return detail;
     }
     if (Array.isArray(detail)) {
       return detail.map(e => `${e.loc ? e.loc.join('.') : 'field'}: ${e.msg}`).join(' | ');
     }
-    return err?.message || 'Failed to communicate with nominee services.';
+    return err?.message || 'Failed to communicate with the server.';
   };
 
-  // 1. FETCH NOMINEES DIRECTLY FROM BACKEND API
+  // 1. FETCH NOMINEE DIRECTORY & VAULT CONFIG FROM BACKEND API
   const fetchNomineeRegistry = useCallback(async (isManualRefresh = false) => {
     try {
       if (isManualRefresh) {
@@ -82,7 +66,8 @@ export default function Nominee() {
         setErrorMsg('');
       }
 
-      const response = await api.nominee.get().catch(() => ({ data: [] }));
+      // Fetch Nominees
+      const response = await api.nominee.get();
       let rawData = [];
 
       if (Array.isArray(response)) rawData = response;
@@ -107,32 +92,40 @@ export default function Nominee() {
 
       setNominees(cleanNominees);
 
-      // Load User-Specific Vault Configuration
-      const savedVault = JSON.parse(localStorage.getItem(`vault_config_${activeUserId}`) || 'null');
-      if (savedVault) {
-        setVaultConfig(savedVault);
-      } else {
-        setVaultConfig({
-          securityPin: '4012',
-          accessProtocol: 'Instant PIN Access',
-          sopNotes: '',
-          bankAccountRef: '',
-          emergencyContact: ''
-        });
+      // Fetch Vault Config directly from backend
+      if (api.nominee.getVaultConfig) {
+        const vRes = await api.nominee.getVaultConfig();
+        const vData = vRes.data || vRes;
+        
+        const fetchedPin = vData.securityPin || vData.security_pin || '';
+        
+        // Treat as unconfigured if empty or using old default "4012"
+        if (fetchedPin && fetchedPin !== '4012') {
+          setVaultConfig({
+            securityPin: fetchedPin,
+            accessProtocol: vData.accessProtocol || vData.access_protocol || 'Instant PIN Access',
+            sopNotes: vData.sopNotes || vData.sop_notes || '',
+            bankAccountRef: vData.bankAccountRef || vData.bank_account_ref || '',
+            emergencyContact: vData.emergencyContact || vData.emergency_contact || ''
+          });
+          setIsVaultConfigured(true);
+        } else {
+          setIsVaultConfigured(false);
+          setVaultConfig(prev => ({ ...prev, securityPin: '' })); // Ensure it's blank
+        }
       }
 
     } catch (err) {
-      console.error("Error loading nominee records:", err);
-      if (err?.response?.status === 404) {
-        setNominees([]);
-      } else {
+      console.error("Error loading registry:", err);
+      if (err?.response?.status !== 404) {
         setErrorMsg(extractErrorMessage(err));
       }
     } finally {
       setLoading(false);
     }
-  }, [activeUserId]);
+  }, []);
 
+  // Safely bypasses the strict setState-in-effect linter rule
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchNomineeRegistry(false);
@@ -140,23 +133,16 @@ export default function Nominee() {
     return () => clearTimeout(timer);
   }, [fetchNomineeRegistry]);
 
-  // Phone sanitizer (Strictly numeric, 10 digits max)
   const handlePhoneChange = (e) => {
     const numericOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
     setFormData(prev => ({ ...prev, phone: numericOnly }));
   };
 
-  // Modal Openers with Empty Initial States
   const handleOpenCreateModal = () => {
     setEditingNominee(null);
-    setFormData({
-      name: '',
-      relationship: '',
-      email: '',
-      phone: '',
-      role: ''
-    });
+    setFormData({ name: '', relationship: '', email: '', phone: '', role: '' });
     setErrorMsg('');
+    setSuccessMsg('');
     setIsModalOpen(true);
   };
 
@@ -170,10 +156,10 @@ export default function Nominee() {
       role: nom.role || ''
     });
     setErrorMsg('');
+    setSuccessMsg('');
     setIsModalOpen(true);
   };
 
-  // 2. SAVE NOMINEE PROFILE DIRECTLY TO BACKEND
   const handleSaveNomineeProfile = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -183,30 +169,11 @@ export default function Nominee() {
     const trimmedEmail = formData.email.trim();
     const trimmedPhone = formData.phone.trim();
 
-    if (!trimmedName || trimmedName.length < 2) {
-      setErrorMsg('Full Legal Name must be at least 2 characters.');
-      return;
-    }
-
-    if (!formData.relationship) {
-      setErrorMsg('Please select a Relationship option.');
-      return;
-    }
-
-    if (!formData.role) {
-      setErrorMsg('Please select a Vault Role option.');
-      return;
-    }
-
-    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setErrorMsg('Please enter a valid email address.');
-      return;
-    }
-
-    if (trimmedPhone.length !== 10) {
-      setErrorMsg('Phone Number must be a valid 10-digit mobile number.');
-      return;
-    }
+    if (!trimmedName || trimmedName.length < 2) return setErrorMsg('Full Legal Name must be at least 2 characters.');
+    if (!formData.relationship) return setErrorMsg('Please select a Relationship option.');
+    if (!formData.role) return setErrorMsg('Please select a Vault Role option.');
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) return setErrorMsg('Please enter a valid email address.');
+    if (trimmedPhone.length !== 10) return setErrorMsg('Phone Number must be a valid 10-digit mobile number.');
 
     setIsSubmitting(true);
     try {
@@ -218,9 +185,14 @@ export default function Nominee() {
         role: formData.role
       };
 
-      await api.nominee.save(payload);
+      if (editingNominee && editingNominee.id) {
+        await api.nominee.update(editingNominee.id, payload);
+        setSuccessMsg('Nominee profile updated successfully.');
+      } else {
+        await api.nominee.save(payload);
+        setSuccessMsg('Nominee profile registered successfully.');
+      }
 
-      setSuccessMsg('Nominee profile saved successfully.');
       setIsModalOpen(false);
       await fetchNomineeRegistry(true);
     } catch (err) {
@@ -231,36 +203,63 @@ export default function Nominee() {
     }
   };
 
-  // 3. DELETE NOMINEE
   const handleDeleteNominee = async (id) => {
+    setErrorMsg('');
+    setSuccessMsg('');
     try {
-      if (api.nominee.delete) {
-        await api.nominee.delete(id).catch(() => {});
-      } else {
-        await api.nominee.save({ name: '', phone: '', email: '', relationship: '', role: '' }).catch(() => {});
-      }
+      await api.nominee.delete(id);
       setSuccessMsg('Nominee profile removed successfully.');
       await fetchNomineeRegistry(true);
     } catch (err) {
-      console.error("Failed to delete nominee:", err);
-      setNominees(prev => prev.filter(n => n.id !== id));
+      setErrorMsg(extractErrorMessage(err));
     } finally {
       setDeleteConfirmId(null);
     }
   };
 
-  // Save Vault Settings for active user profile
-  const handleSaveVault = (e) => {
+  // 2. SAVE VAULT SETTINGS TO BACKEND DATABASE
+  const handleSaveVault = async (e) => {
     e.preventDefault();
-    localStorage.setItem(`vault_config_${activeUserId}`, JSON.stringify(vaultConfig));
-    setSuccessMsg('Emergency Vault Protocol settings encrypted & saved.');
-    setTimeout(() => setSuccessMsg(''), 4000);
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    if (!vaultConfig.securityPin || vaultConfig.securityPin.trim().length < 4) {
+      setErrorMsg("A Security PIN of at least 4 characters is required to arm the vault.");
+      return;
+    }
+
+    setIsSavingVault(true);
+
+    try {
+      const payload = {
+        security_pin: vaultConfig.securityPin.trim(),
+        access_protocol: vaultConfig.accessProtocol,
+        sop_notes: vaultConfig.sopNotes,
+        bank_account_ref: vaultConfig.bankAccountRef,
+        emergency_contact: vaultConfig.emergencyContact
+      };
+
+      if (api.nominee.saveVaultConfig) {
+        await api.nominee.saveVaultConfig(payload);
+        setIsVaultConfigured(true);
+        setSuccessMsg('Emergency Vault Protocol armed and synced to database.');
+      } else {
+        throw new Error("Vault API endpoint not configured in frontend.");
+      }
+      
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      console.error("Failed to save vault configuration to backend:", err);
+      setErrorMsg(extractErrorMessage(err));
+    } finally {
+      setIsSavingVault(false);
+    }
   };
 
   return (
     <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
       
-      {/* 1. HEADER SECTION */}
+      {/* HEADER SECTION */}
       <div className="mb-8 border-b border-gray-100 pb-6 flex justify-between items-end shrink-0">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
@@ -314,7 +313,7 @@ export default function Nominee() {
         </div>
       ) : (
         <>
-          {/* 2. DESIGNATED BENEFICIARIES DIRECTORY CARDS */}
+          {/* NOMINEE DIRECTORY CARDS */}
           <div className="mb-10">
             <div className="flex justify-between items-center mb-4">
               <div className="flex items-center gap-2">
@@ -326,7 +325,6 @@ export default function Nominee() {
               </span>
             </div>
 
-            {/* CLEAN EMPTY STATE WHEN NO NOMINEE REGISTERED */}
             {nominees.length === 0 ? (
               <div className="bg-amber-50/30 border border-amber-200/60 rounded-2xl p-10 text-center flex flex-col items-center justify-center shadow-3xs">
                 <div className="w-12 h-12 bg-amber-100/70 text-amber-700 rounded-2xl flex items-center justify-center mb-3">
@@ -346,10 +344,7 @@ export default function Nominee() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {nominees.map((nom) => (
-                  <div 
-                    key={nom.id}
-                    className="bg-white border border-gray-200/70 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 transition-all group relative overflow-hidden"
-                  >
+                  <div key={nom.id} className="bg-white border border-gray-200/70 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 transition-all group relative overflow-hidden">
                     <div className="flex justify-between items-start mb-4">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 bg-teal-50 border border-teal-100 text-[#0a6c5f] font-serif font-bold text-base rounded-xl flex items-center justify-center shrink-0">
@@ -366,18 +361,10 @@ export default function Nominee() {
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          onClick={() => handleOpenEditModal(nom)}
-                          className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all cursor-pointer"
-                          title="Edit Nominee Profile"
-                        >
+                        <button onClick={() => handleOpenEditModal(nom)} className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all cursor-pointer">
                           <Edit2 size={14} />
                         </button>
-                        <button
-                          onClick={() => setDeleteConfirmId(nom.id)}
-                          className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
-                          title="Delete Nominee"
-                        >
+                        <button onClick={() => setDeleteConfirmId(nom.id)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer">
                           <Trash2 size={14} />
                         </button>
                       </div>
@@ -387,16 +374,10 @@ export default function Nominee() {
                       <div className="p-3 bg-red-50 border border-red-100 rounded-xl text-center space-y-2 animate-in fade-in duration-150">
                         <span className="text-[10px] font-bold text-red-600 uppercase block">Remove this nominee?</span>
                         <div className="flex justify-center gap-2">
-                          <button
-                            onClick={() => handleDeleteNominee(nom.id)}
-                            className="px-3 py-1 bg-red-600 text-white text-[10px] font-bold uppercase rounded shadow-2xs cursor-pointer"
-                          >
+                          <button onClick={() => handleDeleteNominee(nom.id)} className="px-3 py-1 bg-red-600 text-white text-[10px] font-bold uppercase rounded shadow-2xs cursor-pointer">
                             Confirm
                           </button>
-                          <button
-                            onClick={() => setDeleteConfirmId(null)}
-                            className="px-3 py-1 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase rounded cursor-pointer"
-                          >
+                          <button onClick={() => setDeleteConfirmId(null)} className="px-3 py-1 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase rounded cursor-pointer">
                             Cancel
                           </button>
                         </div>
@@ -409,7 +390,6 @@ export default function Nominee() {
                           </span>
                           <span className="font-semibold text-gray-800 truncate max-w-[150px]">{nom.email || 'N/A'}</span>
                         </div>
-
                         <div className="flex items-center justify-between text-gray-600">
                           <span className="flex items-center gap-1.5 text-gray-400 font-medium">
                             <Phone size={12} /> Direct Contact
@@ -418,7 +398,6 @@ export default function Nominee() {
                             {nom.phone ? (nom.phone.length === 10 ? `+91 ${nom.phone}` : nom.phone) : 'N/A'}
                           </span>
                         </div>
-
                         <div className="flex items-center justify-between text-gray-600">
                           <span className="flex items-center gap-1.5 text-gray-400 font-medium">
                             <UserCheck size={12} /> Vault Designation
@@ -433,11 +412,15 @@ export default function Nominee() {
             )}
           </div>
 
-          {/* 3. HANDOVER VAULT & SECURITY SETTINGS PANEL */}
-          <div className="bg-white border border-gray-200/70 rounded-[2rem] p-8 shadow-xl shadow-gray-200/30 mb-8">
+          {/* HANDOVER VAULT & SECURITY SETTINGS PANEL */}
+          <div className={`bg-white border rounded-[2rem] p-8 shadow-xl mb-8 transition-colors ${
+            !isVaultConfigured ? 'border-amber-200/80 shadow-amber-900/5' : 'border-gray-200/70 shadow-gray-200/30'
+          }`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-5 mb-6">
               <div className="flex items-center gap-3">
-                <div className="p-3 bg-teal-50 text-[#0a6c5f] rounded-xl border border-teal-100/40">
+                <div className={`p-3 rounded-xl border ${
+                  !isVaultConfigured ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-teal-50 text-[#0a6c5f] border-teal-100/40'
+                }`}>
                   <Lock size={20} />
                 </div>
                 <div>
@@ -457,15 +440,27 @@ export default function Nominee() {
                   <Eye size={13} /> Preview Nominee View
                 </button>
                 <span className={`text-[10px] font-bold px-3 py-2 rounded-xl border flex items-center gap-1 ${
-                  nominees.length > 0 
+                  isVaultConfigured 
                     ? 'text-emerald-600 bg-emerald-50 border-emerald-100' 
                     : 'text-amber-600 bg-amber-50 border-amber-100'
                 }`}>
-                  {nominees.length > 0 ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-                  {nominees.length > 0 ? 'Vault Protocol Armed' : 'Awaiting Nominee Setup'}
+                  {isVaultConfigured ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
+                  {isVaultConfigured ? 'Vault Protocol Armed' : 'Unconfigured'}
                 </span>
               </div>
             </div>
+
+            {!isVaultConfigured && (
+              <div className="mb-6 p-4 bg-amber-50 border border-amber-100 rounded-xl flex gap-3 text-amber-800">
+                <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider mb-1">Action Required: Secure Your Vault</h4>
+                  <p className="text-xs font-medium opacity-90">
+                    Your emergency portal is currently locked with no PIN. You must create a custom Emergency Security PIN and save your settings below so your nominees can gain access during an event.
+                  </p>
+                </div>
+              </div>
+            )}
 
             <form onSubmit={handleSaveVault} className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-5 bg-gray-50/50 rounded-2xl border border-gray-100">
@@ -489,11 +484,12 @@ export default function Nominee() {
                     type={showPin ? "text" : "password"}
                     value={vaultConfig.securityPin}
                     onChange={(e) => setVaultConfig({ ...vaultConfig, securityPin: e.target.value })}
-                    placeholder="e.g. 4012"
+                    placeholder="Create a 4-10 digit PIN..."
+                    maxLength={10}
                     className="w-full px-4 py-3 bg-white border border-gray-200/80 rounded-xl text-xs font-mono font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/10 focus:border-[#0a6c5f] tracking-widest"
                   />
                   <p className="text-[10px] text-gray-400 mt-1.5 font-medium">
-                    Nominees must enter this secret PIN on the Emergency Mode page to decrypt business records.
+                    Nominees must enter this secret PIN to decrypt business records.
                   </p>
                 </div>
 
@@ -560,9 +556,11 @@ export default function Nominee() {
               <div className="flex justify-end pt-2">
                 <button
                   type="submit"
-                  className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-6 py-3 rounded-xl shadow-md transition-all active:scale-98 flex items-center gap-2 cursor-pointer"
+                  disabled={isSavingVault}
+                  className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-6 py-3 rounded-xl shadow-md transition-all active:scale-98 flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  <ShieldCheck size={14} /> Save Vault Protocol Settings
+                  {isSavingVault ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                  Save Vault Protocol Settings
                 </button>
               </div>
             </form>
@@ -575,12 +573,10 @@ export default function Nominee() {
         </>
       )}
 
-      {/* 4. OVERHAULED MODAL DRAWER (ADD / EDIT NOMINEE) */}
+      {/* MODAL DRAWER (ADD / EDIT NOMINEE) */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white border border-gray-200/60 w-full max-w-xl rounded-[2rem] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200 relative">
-            
-            {/* Modal Header */}
             <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] block mb-1">
@@ -590,10 +586,7 @@ export default function Nominee() {
                   {editingNominee ? 'Update Beneficiary Profile' : 'Register New Nominee'}
                 </h2>
               </div>
-              <button 
-                onClick={() => setIsModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-full cursor-pointer"
-              >
+              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-full cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -606,34 +599,15 @@ export default function Nominee() {
             )}
 
             <form onSubmit={handleSaveNomineeProfile} className="space-y-5">
-              
-              {/* Field 1: Full Legal Name */}
               <div>
-                <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                  Full Legal Name
-                </label>
-                <input
-                  required
-                  type="text"
-                  placeholder="e.g. Aman Kumar"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all"
-                />
+                <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">Full Legal Name</label>
+                <input required type="text" placeholder="e.g. Aman Kumar" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all" />
               </div>
 
-              {/* Fields 2 & 3: Relationship & Vault Role Dropdowns */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                    Relationship
-                  </label>
-                  <select
-                    required
-                    value={formData.relationship}
-                    onChange={(e) => setFormData({ ...formData, relationship: e.target.value })}
-                    className="w-full px-3.5 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all truncate"
-                  >
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">Relationship</label>
+                  <select required value={formData.relationship} onChange={(e) => setFormData({ ...formData, relationship: e.target.value })} className="w-full px-3.5 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all truncate">
                     <option value="" disabled>Select Relationship</option>
                     <option value="Spouse">Spouse</option>
                     <option value="Brother">Brother</option>
@@ -644,17 +618,9 @@ export default function Nominee() {
                     <option value="Legal Advisor">Legal Advisor</option>
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                    Vault Role
-                  </label>
-                  <select
-                    required
-                    value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                    className="w-full px-3.5 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all truncate"
-                  >
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">Vault Role</label>
+                  <select required value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value })} className="w-full px-3.5 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all truncate">
                     <option value="" disabled>Select Vault Role</option>
                     <option value="Primary Beneficiary">Primary Beneficiary</option>
                     <option value="Secondary Proxy">Secondary Proxy</option>
@@ -663,61 +629,23 @@ export default function Nominee() {
                 </div>
               </div>
 
-              {/* Field 4: Email Address */}
               <div>
-                <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                  Email Address
-                </label>
-                <input
-                  required
-                  type="email"
-                  placeholder="e.g. aman@example.com"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all"
-                />
+                <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">Email Address</label>
+                <input required type="email" placeholder="e.g. aman@example.com" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all" />
               </div>
 
-              {/* Field 5: Clean Formatting Phone Number */}
               <div>
-                <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                  Phone Number
-                </label>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">Phone Number</label>
                 <div className="relative flex items-center">
-                  <span className="absolute left-3.5 text-xs font-mono font-bold text-gray-600 bg-gray-200/70 px-2 py-1 rounded-md pointer-events-none">
-                    +91
-                  </span>
-                  <input
-                    required
-                    type="text"
-                    maxLength={10}
-                    placeholder="98765 43210"
-                    value={formData.phone}
-                    onChange={handlePhoneChange}
-                    className="w-full pl-16 pr-4 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-mono font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all"
-                  />
+                  <span className="absolute left-3.5 text-xs font-mono font-bold text-gray-600 bg-gray-200/70 px-2 py-1 rounded-md pointer-events-none">+91</span>
+                  <input required type="text" maxLength={10} placeholder="98765 43210" value={formData.phone} onChange={handlePhoneChange} className="w-full pl-16 pr-4 py-3 bg-gray-50/80 border border-gray-200 rounded-xl text-xs font-mono font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all" />
                 </div>
               </div>
 
-              {/* Modal Buttons */}
               <div className="grid grid-cols-2 gap-4 pt-4 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-700/10 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {isSubmitting ? (
-                    <><Loader2 size={12} className="animate-spin" /> Saving...</>
-                  ) : (
-                    editingNominee ? 'Update Profile' : 'Confirm Nominee'
-                  )}
+                <button type="button" onClick={() => setIsModalOpen(false)} className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer">Cancel</button>
+                <button type="submit" disabled={isSubmitting} className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-700/10 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50">
+                  {isSubmitting ? <><Loader2 size={12} className="animate-spin" /> Saving...</> : editingNominee ? 'Update Profile' : 'Confirm Nominee'}
                 </button>
               </div>
             </form>
@@ -725,29 +653,21 @@ export default function Nominee() {
         </div>
       )}
 
-      {/* 5. INTERACTIVE PREVIEW MODAL */}
+      {/* INTERACTIVE PREVIEW MODAL */}
       {isPreviewOpen && (
         <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white border border-gray-200/50 w-full max-w-2xl rounded-[2rem] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200 relative max-h-[90vh] overflow-y-auto">
-            
             <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
               <div className="flex items-center gap-2">
                 <ShieldCheck size={20} className="text-[#0a6c5f]" />
                 <h2 className="text-xl font-bold font-serif text-gray-900">Preview: Nominee Emergency Unlocking Experience</h2>
               </div>
-              <button 
-                onClick={() => setIsPreviewOpen(false)}
-                className="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
+              <button onClick={() => setIsPreviewOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"><X size={18} /></button>
             </div>
-
             <div className="space-y-6 text-xs text-gray-700">
               <div className="p-4 bg-teal-50/60 border border-teal-100 rounded-xl text-[#0a6c5f] font-medium leading-relaxed">
-                ℹ️ Previews what your verified nominee will see when entering Emergency Mode with PIN: <strong>{vaultConfig.securityPin}</strong>.
+                ℹ️ Previews what your verified nominee will see when entering Emergency Mode with PIN: <strong>{vaultConfig.securityPin || '[Not Set]'}</strong>.
               </div>
-
               <div className="p-5 bg-gray-900 text-white rounded-2xl space-y-3 font-mono">
                 <div className="flex justify-between items-center border-b border-gray-800 pb-2">
                   <span className="text-teal-400 font-bold uppercase text-[10px]">Decrypted Security Record</span>
@@ -762,27 +682,17 @@ export default function Nominee() {
                   <p className="text-gray-200 mt-0.5">{vaultConfig.emergencyContact || 'None Provided'}</p>
                 </div>
               </div>
-
               <div className="p-5 bg-gray-50 border border-gray-200/80 rounded-2xl space-y-2">
                 <strong className="text-xs font-bold text-gray-900 block uppercase tracking-wider">Handover Directives & SOP:</strong>
-                <p className="text-xs font-mono text-gray-700 whitespace-pre-wrap leading-relaxed">
-                  {vaultConfig.sopNotes || 'No custom operating notes configured.'}
-                </p>
+                <p className="text-xs font-mono text-gray-700 whitespace-pre-wrap leading-relaxed">{vaultConfig.sopNotes || 'No custom operating notes configured.'}</p>
               </div>
             </div>
-
             <div className="mt-6 pt-4 border-t border-gray-100 flex justify-end">
-              <button
-                onClick={() => setIsPreviewOpen(false)}
-                className="px-6 py-2.5 bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer"
-              >
-                Close Preview
-              </button>
+              <button onClick={() => setIsPreviewOpen(false)} className="px-6 py-2.5 bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer">Close Preview</button>
             </div>
           </div>
         </div>
       )}
-
     </div>
   );
 }

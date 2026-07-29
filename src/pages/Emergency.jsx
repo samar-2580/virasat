@@ -1,286 +1,566 @@
 // src/pages/Emergency.jsx
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import { 
-  ShieldAlert, Lock, AlertTriangle, CheckCircle2, 
-  Activity, ShieldCheck, Loader2, Timer, Settings2, 
-  Save, RotateCcw, Info
+  ShieldAlert, Lock, Unlock, Key, Mail, Building2, 
+  FileText, Users, ShoppingBag, Package, CheckCircle2, 
+  AlertTriangle, RefreshCw, ArrowRight, ShieldCheck, LogOut,
+  Printer, X, Eye, EyeOff, Search, ChevronRight, Shield, ArrowLeft, User
 } from 'lucide-react';
 
 export default function Emergency() {
-  const [nomineeName, setNomineeName] = useState('');
-  const [loadingInitial, setLoadingInitial] = useState(true);
+  // Authentication & Form State
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [enteredEmail, setEnteredEmail] = useState('');
+  const [enteredPin, setEnteredPin] = useState('');
+  const [authError, setAuthError] = useState('');
   const [isActivating, setIsActivating] = useState(false);
-  const [hasActivated, setHasActivated] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [showPin, setShowPin] = useState(false);
 
-  // Time-Decay Config State
-  const [autoDeployEnabled, setAutoDeployEnabled] = useState(false);
-  const [decayInterval, setDecayInterval] = useState('30');
-  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  // Decrypted Server Payload
+  const [ownerName, setOwnerName] = useState('');
+  const [vaultConfig, setVaultConfig] = useState({
+    sopNotes: '',
+    bankAccountRef: '',
+    emergencyContact: ''
+  });
 
-  const extractErrorMessage = (err) => {
-    if (err.response?.data?.detail) {
-      const detail = err.response.data.detail;
-      if (typeof detail === 'string') return detail;
-      if (Array.isArray(detail)) {
-        return detail.map(e => `${e.loc ? e.loc.join('.') : 'field'}: ${e.msg}`).join(' | ');
-      }
-    }
-    return err.message || 'Failed to trigger emergency protocol.';
-  };
+  // Operational Snapshot Records
+  const [rawCustomers, setRawCustomers] = useState([]);
+  const [rawOrders, setRawOrders] = useState([]);
+  const [rawInventory, setRawInventory] = useState([]);
 
-  const fetchActiveNominee = useCallback(async () => {
-    try {
-      setLoadingInitial(true);
-      const response = await api.nominee.get();
-      const data = Array.isArray(response.data) ? response.data[0] : (response.data || response);
-      
-      if (data && data.name) {
-        setNomineeName(data.name);
-        if (data.access_enabled) setHasActivated(true);
-        
-        setAutoDeployEnabled(data.auto_deploy || false);
-        setDecayInterval(data.decay_interval || '30');
-      } else {
-        setNomineeName('Unassigned Proxy');
-      }
-    } catch (err) {
-      console.error("Failed to fetch nominee registry:", err);
-      setNomineeName('Registered Proxy');
-    } finally {
-      setLoadingInitial(false);
-    }
+  // Active Interactive Drawer Modal
+  const [activeDrawer, setActiveDrawer] = useState(null);
+  const [searchFilter, setSearchFilter] = useState('');
+
+  // Auto-Relock Timer (15 Minutes Inactivity Safeguard)
+  const inactivityTimerRef = useRef(null);
+
+  const handleRelockVault = useCallback(() => {
+    setIsUnlocked(false);
+    setEnteredPin('');
+    setEnteredEmail('');
+    setOwnerEmail('');
+    setAuthError('');
+    setActiveDrawer(null);
   }, []);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchActiveNominee();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [fetchActiveNominee]);
+  const resetInactivityTimer = useCallback(() => {
+    if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+    if (isUnlocked) {
+      inactivityTimerRef.current = setTimeout(() => {
+        handleRelockVault();
+      }, 15 * 60 * 1000);
+    }
+  }, [isUnlocked, handleRelockVault]);
 
-  const handleActivateEmergency = async () => {
-    if (isActivating) return;
+  useEffect(() => {
+    window.addEventListener('mousemove', resetInactivityTimer);
+    window.addEventListener('keydown', resetInactivityTimer);
+    resetInactivityTimer();
+    return () => {
+      window.removeEventListener('mousemove', resetInactivityTimer);
+      window.removeEventListener('keydown', resetInactivityTimer);
+      if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+    };
+  }, [resetInactivityTimer]);
+
+  // Authenticate & Unlock via Backend Endpoint
+  const handleUnlockVault = async (e) => {
+    e.preventDefault();
+    setAuthError('');
     setIsActivating(true);
-    setErrorMsg('');
 
     try {
-      const response = await api.emergency.activate(); 
-      if (response.status === 200 || response.status === 201) {
-        setHasActivated(true);
+      const response = await api.emergency.verify({
+        owner_email: ownerEmail.toLowerCase().trim(),
+        nominee_email: enteredEmail.toLowerCase().trim(),
+        pin: enteredPin.trim()
+      });
+
+      const data = response.data;
+
+      // STRICT VALIDATION: Accept either 'unlocked' or standard 'success'
+      if (data.status !== 'unlocked' && data.status !== 'success' && !data.success && !data.vault_config && !data.vaultConfig) {
+        console.error("Unexpected Backend Payload:", data);
+        throw new Error("Vault decryption rejected by server.");
       }
+
+      // Extract Owner Name
+      setOwnerName(data.owner_info?.name || data.owner_name || data.ownerName || ownerEmail);
+
+      // Extract Vault Directives
+      const vConfig = data.vault_config || data.vaultConfig || {};
+      setVaultConfig({
+        sopNotes: vConfig.sopNotes || vConfig.sop_notes || vConfig.sop_directives || '',
+        bankAccountRef: vConfig.bankAccountRef || vConfig.bank_account_ref || vConfig.bank_references || '',
+        emergencyContact: vConfig.emergencyContact || vConfig.emergency_contact || vConfig.emergency_contacts || ''
+      });
+
+      // EXACT FIX: Target "business_snapshot" based on your Network Tab payload
+      const snapshot = data.business_snapshot || data.snapshot || {};
+      
+      setRawCustomers(Array.isArray(snapshot.customers) ? snapshot.customers : Array.isArray(data.customers) ? data.customers : []);
+      setRawOrders(Array.isArray(snapshot.orders) ? snapshot.orders : Array.isArray(data.orders) ? data.orders : []);
+      setRawInventory(Array.isArray(snapshot.inventory) ? snapshot.inventory : Array.isArray(data.inventory) ? data.inventory : []);
+
+      setIsUnlocked(true);
     } catch (err) {
-      setErrorMsg(extractErrorMessage(err));
+      console.error("Emergency Access Verification Error:", err);
+      
+      // Ensure vault remains locked on failure
+      setIsUnlocked(false);
+
+      let detail = err.response?.data?.detail || err.message;
+      if (typeof detail !== 'string') {
+        detail = 'Authentication failed. Please verify owner email, nominee email, and security PIN.';
+      }
+      
+      // Sanitize developer technical descriptions out of the UI
+      detail = detail.replace(/handshake failed:?/gi, '').replace(/500 internal server error/gi, 'Server processing error').trim();
+      setAuthError(detail || 'Authentication failed. Invalid credentials.');
+    } finally {
       setIsActivating(false);
     }
   };
 
-  const handleSaveDecayConfig = async () => {
-    setIsSavingConfig(true);
-    setSuccessMsg('');
-    setErrorMsg('');
-    try {
-      await new Promise(resolve => setTimeout(resolve, 800));
-      setSuccessMsg(`Time-decay matrix calibrated. Auto-deployment set to ${decayInterval} days of inactivity.`);
-    } catch (err) {
-      console.error('Failed to save decay configuration:', err);
-      setErrorMsg('Failed to update automated execution parameters.');
-    } finally {
-      setIsSavingConfig(false);
+  const filteredDrawerData = () => {
+    const term = searchFilter.toLowerCase();
+    if (activeDrawer === 'customers') {
+      return rawCustomers.filter(c => 
+        (c.name || '').toLowerCase().includes(term) || 
+        (c.email || '').toLowerCase().includes(term)
+      );
     }
-  };
-
-  const handleManualCheckIn = () => {
-    setSuccessMsg('Heartbeat registered. Time-decay function reset to zero.');
-    setTimeout(() => setSuccessMsg(''), 3000);
+    if (activeDrawer === 'orders') {
+      return rawOrders.filter(o => 
+        (o.customer_name || o.title || o.id || '').toString().toLowerCase().includes(term)
+      );
+    }
+    if (activeDrawer === 'inventory') {
+      return rawInventory.filter(i => 
+        (i.name || i.item_name || '').toLowerCase().includes(term)
+      );
+    }
+    return [];
   };
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col mix-blend-normal font-sans text-gray-800 antialiased selection:bg-red-100 relative">
+    <div className="min-h-screen bg-[#FAFBFD] flex flex-col justify-between font-sans antialiased selection:bg-teal-100 print:bg-white print:p-0 print:min-h-0">
       
-      {/* 1. HEADER & ARCHITECTURAL EXPLANATION */}
-      <div className="w-full mb-8">
-        <div className="border-b border-gray-100 pb-6 flex justify-between items-end mb-6">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
-              System Continuity Logic
-            </span>
-            <h1 className="text-4xl font-bold text-gray-900 font-serif tracking-tight mt-2.5">
-              Emergency Subsystems
-            </h1>
-          </div>
+      {/* 1. TOP ENTERPRISE NAVBAR */}
+      <header className="w-full max-w-7xl mx-auto px-6 py-6 flex items-center justify-between shrink-0 print:hidden">
+        <div className="flex items-center gap-2.5">
+          <Shield size={24} className="text-[#0a6c5f]" />
+          <span className="font-serif font-bold text-2xl text-gray-900 tracking-tight">
+            Virasat
+          </span>
+          <span className="text-[10px] font-extrabold uppercase tracking-widest text-red-600 bg-red-50 border border-red-200/60 px-2.5 py-1 rounded-md ml-2">
+            Emergency Handover Portal
+          </span>
         </div>
 
-        {/* Dynamic Architectural Description - Hidden if Emergency is Active */}
-        {!hasActivated && !loadingInitial && (
-          <div className="bg-gray-50/80 border border-gray-200/60 rounded-2xl p-5 flex gap-4 items-start shadow-3xs animate-in fade-in duration-300">
-            <Info size={18} className="text-[#0a6c5f] shrink-0 mt-0.5" />
-            <div className="space-y-2">
-              <h3 className="text-sm font-bold text-gray-900">Why does this protocol exist?</h3>
-              <p className="text-xs text-gray-500 leading-relaxed max-w-5xl font-medium">
-                This module acts as a systemic <strong>"Dead Man's Switch"</strong> to eliminate the risk of a single point of operational failure. Instead of sharing sensitive credentials in advance—which poses an ongoing security vulnerability—this system holds a cryptographic lock on your business. It safely transfers root access and decrypts your Handover Vault to your proxy <em>only</em> when a manual panic is triggered or your automated time-decay threshold expires.
-              </p>
-            </div>
-          </div>
-        )}
-      </div>
+        <div className="flex items-center gap-3">
+          {isUnlocked ? (
+            <>
+              <button
+                onClick={() => window.print()}
+                className="bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-200/80 shadow-2xs flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <Printer size={14} /> Export Dossier (PDF)
+              </button>
+              <button
+                onClick={handleRelockVault}
+                className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-md shadow-red-600/10 flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <LogOut size={14} /> Re-Lock Vault
+              </button>
+            </>
+          ) : (
+            <Link
+              to="/login"
+              className="flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-gray-600 hover:text-gray-900 bg-white hover:bg-gray-50 border border-gray-200/80 rounded-xl transition-all shadow-2xs cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Back to Sign In
+            </Link>
+          )}
+        </div>
+      </header>
 
-      {/* 2. OVERLAY NOTIFICATIONS */}
-      <div className="fixed top-8 left-1/2 -translate-x-1/2 z-50 w-full max-w-3xl px-4 pointer-events-none flex flex-col items-center">
-        {errorMsg && (
-          <div className="pointer-events-auto p-4 bg-red-50 border border-red-100 text-red-600 text-sm font-semibold rounded-2xl flex items-center gap-3 shadow-lg shadow-red-500/10 animate-in slide-in-from-top-2 duration-300 mb-3 w-full max-w-md">
-            <AlertTriangle size={18} className="shrink-0" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-        {successMsg && (
-          <div className="pointer-events-auto p-4 bg-emerald-50 border border-emerald-100 text-[#0a6c5f] text-sm font-semibold rounded-2xl flex items-center gap-3 shadow-lg shadow-emerald-500/10 animate-in slide-in-from-top-2 duration-300 mb-3 w-full max-w-md">
-            <ShieldCheck size={18} className="shrink-0" />
-            <span>{successMsg}</span>
-          </div>
-        )}
-      </div>
-
-      {/* 3. MAIN CONTENT AREA */}
-      <div className="flex-1 flex flex-col justify-center w-full">
-        {loadingInitial ? (
-          <div className="flex flex-col items-center justify-center gap-3 animate-pulse mx-auto">
-            <Activity size={32} className="text-gray-300" />
-            <span className="text-xs font-bold uppercase tracking-widest text-gray-400">Verifying State Topology...</span>
-          </div>
-        ) : hasActivated ? (
-          // STATE: EMERGENCY PROTOCOL ACTIVE (Locked)
-          <div className="bg-white border border-red-200/50 rounded-[2rem] p-10 shadow-2xl shadow-red-500/5 max-w-2xl w-full mx-auto text-center animate-in zoom-in-95 duration-500">
-            <div className="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-6 border border-red-100">
-              <ShieldCheck size={40} className="text-red-600" />
-            </div>
-            <h1 className="text-3xl font-bold text-gray-900 font-serif tracking-tight mb-3">Emergency Protocol Active</h1>
-            <p className="text-gray-500 text-sm leading-relaxed max-w-md mx-auto mb-8 font-medium">
-              System control has been securely transitioned. <strong className="text-gray-900">{nomineeName}</strong> now has verifiable access to business operations. 
-            </p>
-            <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-6 text-left mb-8">
-              <div className="flex items-center gap-2 mb-4">
-                <Lock size={16} className="text-gray-900" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-gray-900">Cryptographic Handover Log</h3>
+      {/* 2. MAIN VIEWPORT */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-6 py-6 flex flex-col justify-center print:p-0 print:max-w-none">
+        
+        {!isUnlocked ? (
+          /* PHASE 1: LOCKED SECURITY GATEWAY */
+          <div className="max-w-md mx-auto w-full print:hidden my-auto">
+            <div className="bg-white border border-gray-200/80 rounded-[2.2rem] p-8 sm:p-10 shadow-xl shadow-gray-200/40 relative overflow-hidden">
+              
+              <div className="text-center mb-8">
+                <div className="w-14 h-14 bg-red-50 border border-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-2xs">
+                  <Lock size={26} />
+                </div>
+                <h2 className="text-2xl font-bold font-serif text-gray-900 tracking-tight">Authenticate Access</h2>
+                <p className="text-xs text-gray-500 font-medium mt-1.5">
+                  Enter business owner & nominee credentials to decrypt the vault.
+                </p>
               </div>
-              <ul className="space-y-4 text-sm font-medium text-gray-600">
-                <li className="flex items-center gap-3"><CheckCircle2 size={16} className="text-emerald-500" /> RBAC permissions re-routed successfully.</li>
-                <li className="flex items-center gap-3"><CheckCircle2 size={16} className="text-emerald-500" /> Sensitive account vectors decrypted for proxy.</li>
-                <li className="flex items-center gap-3"><CheckCircle2 size={16} className="text-emerald-500" /> Automated stakeholder notifications deployed.</li>
-              </ul>
-            </div>
-            <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50 py-2.5 px-4 rounded-xl border border-gray-100 inline-flex items-center gap-2">
-              <Activity size={12} className="text-red-500 animate-pulse" /> System Lockdown Active
+
+              {authError && (
+                <div className="mb-6 p-4 bg-red-50 border border-red-100 text-red-600 text-xs font-semibold rounded-2xl flex items-center gap-2.5 leading-relaxed">
+                  <ShieldAlert size={18} className="shrink-0" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUnlockVault} className="space-y-4">
+                {/* 1. OWNER EMAIL */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
+                    <User size={13} className="text-[#0a6c5f]" /> Business Owner Email
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    placeholder="e.g. owner@company.com"
+                    value={ownerEmail}
+                    onChange={(e) => setOwnerEmail(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200/80 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all"
+                  />
+                </div>
+
+                {/* 2. NOMINEE EMAIL */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
+                    <Mail size={13} className="text-[#0a6c5f]" /> Your Nominee Email
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    placeholder="e.g. nominee@example.com"
+                    value={enteredEmail}
+                    onChange={(e) => setEnteredEmail(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200/80 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all"
+                  />
+                </div>
+
+                {/* 3. VAULT PIN */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Key size={13} className="text-[#0a6c5f]" /> Primary Vault Security PIN
+                    </span>
+                    <button 
+                      type="button" 
+                      onClick={() => setShowPin(!showPin)}
+                      className="text-[#0a6c5f] font-bold text-[10px] flex items-center gap-1 cursor-pointer focus:outline-none"
+                    >
+                      {showPin ? <EyeOff size={11} /> : <Eye size={11} />}
+                      {showPin ? 'Hide' : 'Show'}
+                    </button>
+                  </label>
+                  <input
+                    required
+                    type={showPin ? "text" : "password"}
+                    placeholder="••••"
+                    maxLength={10}
+                    value={enteredPin}
+                    onChange={(e) => setEnteredPin(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-50/80 border border-gray-200/80 rounded-xl text-xs font-mono font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] tracking-widest transition-all"
+                  />
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={isActivating}
+                    className="w-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider py-3.5 rounded-xl shadow-lg shadow-red-600/10 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {isActivating ? (
+                      <><RefreshCw size={14} className="animate-spin" /> Verifying Credentials...</>
+                    ) : (
+                      <><Unlock size={14} /> Decrypt Business Vault <ArrowRight size={14} /></>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              <div className="mt-8 pt-6 border-t border-gray-100 text-center text-[10px] text-gray-400 font-medium">
+                🔒 Zero-Knowledge Protocol • Session auto-locks after 15 minutes of inactivity.
+              </div>
             </div>
           </div>
         ) : (
-          // STATE: CONFIGURATION GRID (Manual vs Automated)
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 w-full my-auto pb-8">
+          /* PHASE 2: UNLOCKED DECRYPTED CONTROL CENTER */
+          <div className="space-y-8 animate-in fade-in duration-300 print:space-y-6">
             
-            {/* COLUMN 1: MANUAL OVERRIDE */}
-            <div className="bg-white border border-gray-200/60 rounded-[2rem] p-8 shadow-xl shadow-gray-200/40 flex flex-col justify-between">
-              <div>
-                <div className="w-14 h-14 bg-red-50 rounded-2xl flex items-center justify-center mb-6 border border-red-100 relative">
-                  <div className="absolute inset-0 bg-red-100 rounded-2xl animate-ping opacity-20"></div>
-                  <ShieldAlert size={28} className="text-red-600" />
+            {/* ACTIVATION HEADER BANNER */}
+            <div className="p-6 bg-red-600 text-white rounded-[2rem] shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 print:bg-white print:text-black print:border-2 print:border-red-600 print:shadow-none print:rounded-2xl">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-xs shrink-0 print:hidden">
+                  <AlertTriangle size={26} />
                 </div>
-                <h2 className="text-2xl font-bold text-gray-900 font-serif tracking-tight mb-2">Manual Override</h2>
-                <p className="text-gray-500 text-sm leading-relaxed mb-8 font-medium">
-                  Immediately trigger the structural panic switch. This forces a synchronous handover to <strong className="text-gray-900">{nomineeName}</strong>. Irreversible without biometric counter-authentication.
-                </p>
-
-                <div className="bg-gray-50/80 border border-gray-100 rounded-xl p-5 mb-8">
-                  <ul className="space-y-3.5 text-xs font-medium text-gray-600">
-                    <li className="flex items-center gap-3"><div className="w-1.5 h-1.5 bg-gray-300 rounded-full" /> Execution is instantaneous.</li>
-                    <li className="flex items-center gap-3"><div className="w-1.5 h-1.5 bg-gray-300 rounded-full" /> Decrypts vault infrastructure.</li>
-                    <li className="flex items-center gap-3"><div className="w-1.5 h-1.5 bg-gray-300 rounded-full" /> Notifies all network counterparties.</li>
-                  </ul>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-red-100 block print:text-red-600">
+                    OFFICIAL EMERGENCY HANDOVER DOSSIER • OWNER: {ownerName} ({ownerEmail})
+                  </span>
+                  <h2 className="text-xl font-bold font-serif">Emergency Handover Control Active</h2>
+                  <p className="text-xs text-red-100 mt-0.5 print:text-gray-700">
+                    Authorized successor session initiated for {enteredEmail}.
+                  </p>
                 </div>
               </div>
-
-              <button
-                onClick={handleActivateEmergency}
-                disabled={isActivating}
-                className="w-full bg-[#df2b2b] hover:bg-[#c92222] text-white py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-red-600/20 active:scale-[0.99] disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2 group"
-              >
-                {isActivating ? (
-                  <><Loader2 size={16} className="animate-spin" /> Compiling Deployment...</>
-                ) : (
-                  <><AlertTriangle size={16} className="group-hover:animate-bounce" /> Execute Handover Sequence</>
-                )}
-              </button>
             </div>
 
-            {/* COLUMN 2: TIME-DECAY AUTOMATION */}
-            <div className="bg-white border border-gray-200/60 rounded-[2rem] p-8 shadow-xl shadow-gray-200/40 flex flex-col justify-between">
-              <div>
-                <div className="w-14 h-14 bg-teal-50 rounded-2xl flex items-center justify-center mb-6 border border-teal-100 relative">
-                  <Timer size={28} className="text-[#0a6c5f]" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-900 font-serif tracking-tight mb-2">Time-Decay Function</h2>
-                <p className="text-gray-500 text-sm leading-relaxed mb-6 font-medium">
-                  Establish an automated deterministic fallback. If the system fails to register an active session heartbeat within the parameter limits, deployment executes automatically.
-                </p>
+            {/* OPERATIONAL SNAPSHOT CARDS */}
+            <div className="print:block">
+              <div className="flex items-center gap-2 mb-4">
+                <ShieldCheck size={16} className="text-[#0a6c5f] print:hidden" />
+                <h2 className="text-xs font-bold text-gray-700 uppercase tracking-wider print:text-sm print:font-serif print:text-black">
+                  Operational Continuity Summary
+                </h2>
+              </div>
 
-                <div className="space-y-5">
-                  <div className="flex items-center justify-between p-4 bg-gray-50 border border-gray-100 rounded-xl">
-                    <div className="flex items-center gap-3">
-                      <Settings2 size={18} className="text-gray-400" />
-                      <div>
-                        <h4 className="text-sm font-bold text-gray-900">Enable Automation Matrix</h4>
-                        <p className="text-[10px] text-gray-400 uppercase tracking-wide mt-0.5 font-bold">Dead Man's Switch</p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 print:grid-cols-3 print:gap-4">
+                
+                {/* Customers Card */}
+                <button
+                  onClick={() => { setSearchFilter(''); setActiveDrawer('customers'); }}
+                  className="bg-white hover:bg-teal-50/40 border border-gray-200/80 hover:border-teal-300 rounded-2xl p-6 shadow-2xs flex items-center justify-between transition-all group text-left cursor-pointer print:border-gray-300 print:p-4 print:shadow-none"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="p-3.5 bg-teal-50 text-[#0a6c5f] rounded-2xl border border-teal-100/60 print:bg-gray-100 print:text-black">
+                      <Users size={22} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider print:text-gray-600">Registered Customers</span>
+                      <div className="text-2xl font-bold text-gray-900 font-serif mt-0.5">
+                        {rawCustomers.length} Records
                       </div>
                     </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input type="checkbox" className="sr-only peer" checked={autoDeployEnabled} onChange={() => setAutoDeployEnabled(!autoDeployEnabled)} />
-                      <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0a6c5f]"></div>
-                    </label>
+                  </div>
+                  <ChevronRight size={18} className="text-gray-300 group-hover:text-[#0a6c5f] transition-colors print:hidden" />
+                </button>
+
+                {/* Orders Card */}
+                <button
+                  onClick={() => { setSearchFilter(''); setActiveDrawer('orders'); }}
+                  className="bg-white hover:bg-emerald-50/40 border border-gray-200/80 hover:border-emerald-300 rounded-2xl p-6 shadow-2xs flex items-center justify-between transition-all group text-left cursor-pointer print:border-gray-300 print:p-4 print:shadow-none"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="p-3.5 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100/60 print:bg-gray-100 print:text-black">
+                      <ShoppingBag size={22} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider print:text-gray-600">Pipeline Orders</span>
+                      <div className="text-2xl font-bold text-gray-900 font-serif mt-0.5">
+                        {rawOrders.length} Orders
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={18} className="text-gray-300 group-hover:text-emerald-600 transition-colors print:hidden" />
+                </button>
+
+                {/* Inventory Card */}
+                <button
+                  onClick={() => { setSearchFilter(''); setActiveDrawer('inventory'); }}
+                  className="bg-white hover:bg-amber-50/40 border border-gray-200/80 hover:border-amber-300 rounded-2xl p-6 shadow-2xs flex items-center justify-between transition-all group text-left cursor-pointer print:border-gray-300 print:p-4 print:shadow-none"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="p-3.5 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100/60 print:bg-gray-100 print:text-black">
+                      <Package size={22} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider print:text-gray-600">Inventory Reserves</span>
+                      <div className="text-2xl font-bold text-gray-900 font-serif mt-0.5">
+                        {rawInventory.length} Items
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={18} className="text-gray-300 group-hover:text-amber-600 transition-colors print:hidden" />
+                </button>
+
+              </div>
+            </div>
+
+            {/* CREDENTIALS & HANDOVER DIRECTIVES GRID */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 print:grid-cols-1 print:gap-6">
+              
+              {/* Bank & Legal Credentials */}
+              <div className="bg-white border border-gray-200/80 rounded-[2rem] p-8 shadow-md space-y-6 print:border-gray-300 print:shadow-none print:p-6 print:rounded-2xl">
+                <div className="flex items-center gap-3 border-b border-gray-100 pb-4 print:border-gray-200">
+                  <div className="p-2.5 bg-teal-50 text-[#0a6c5f] rounded-xl border border-teal-100/50 print:bg-gray-100 print:text-black">
+                    <Building2 size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold font-serif text-gray-900">Bank & Legal Credentials</h3>
+                    <p className="text-xs text-gray-400 font-medium print:text-gray-600">Decrypted reference parameters</p>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-100 print:bg-white print:border-gray-200">
+                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1 print:text-gray-700">
+                      Bank Account Reference Notes
+                    </span>
+                    <p className="text-xs font-mono font-medium text-gray-800 leading-relaxed print:text-black">
+                      {vaultConfig.bankAccountRef || 'No bank reference information recorded.'}
+                    </p>
                   </div>
 
-                  <div className={`transition-opacity duration-200 ${autoDeployEnabled ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
-                    <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Inactivity Threshold Variable (Days)</label>
-                    <select 
-                      value={decayInterval}
-                      onChange={(e) => setDecayInterval(e.target.value)}
-                      className="w-full px-4 py-3 bg-gray-50 border border-gray-200/70 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/10 focus:border-[#0a6c5f] text-sm text-gray-900 font-bold transition-all appearance-none cursor-pointer"
-                    >
-                      <option value="7">7 Days (Aggressive Invalidation)</option>
-                      <option value="14">14 Days (Standard Operational Risk)</option>
-                      <option value="30">30 Days (Nominal Base Condition)</option>
-                      <option value="90">90 Days (Extended Latency)</option>
-                    </select>
+                  <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-100 print:bg-white print:border-gray-200">
+                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1 print:text-gray-700">
+                      Key Emergency Contacts (Lawyers, CA, Advisors)
+                    </span>
+                    <p className="text-xs font-mono font-medium text-gray-800 leading-relaxed print:text-black">
+                      {vaultConfig.emergencyContact || 'No emergency advisor contacts recorded.'}
+                    </p>
                   </div>
                 </div>
               </div>
 
-              <div className="flex gap-3 mt-8">
-                <button
-                  onClick={handleManualCheckIn}
-                  className="flex-1 border border-gray-200 text-gray-600 hover:text-gray-900 hover:bg-gray-50 py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2 shadow-3xs"
+              {/* Handover SOP Directives */}
+              <div className="bg-white border border-gray-200/80 rounded-[2rem] p-8 shadow-md space-y-6 print:border-gray-300 print:shadow-none print:p-6 print:rounded-2xl">
+                <div className="flex items-center gap-3 border-b border-gray-100 pb-4 print:border-gray-200">
+                  <div className="p-2.5 bg-teal-50 text-[#0a6c5f] rounded-xl border border-teal-100/50 print:bg-gray-100 print:text-black">
+                    <FileText size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold font-serif text-gray-900">Succession Directives & SOP</h3>
+                    <p className="text-xs text-gray-400 font-medium print:text-gray-600">Step-by-step handover instructions</p>
+                  </div>
+                </div>
+
+                <div className="p-5 bg-gray-900 text-white rounded-2xl space-y-2 font-mono print:bg-white print:text-black print:border print:border-gray-300">
+                  <span className="text-teal-400 font-bold text-[10px] uppercase tracking-widest block border-b border-gray-800 pb-2 print:text-black print:border-gray-300">
+                    // DECRYPTED OPERATING GUIDELINES
+                  </span>
+                  <p className="text-xs text-gray-200 whitespace-pre-wrap leading-relaxed pt-2 print:text-black">
+                    {vaultConfig.sopNotes || 'No custom operating directives written by the owner.'}
+                  </p>
+                </div>
+              </div>
+
+            </div>
+
+            <div className="w-full text-center text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center justify-center gap-1.5 pt-2 print:hidden">
+              <CheckCircle2 size={12} className="text-emerald-600" />
+              Continuity Audit Active • Session Auto-Locks After 15 Minutes Inactivity
+            </div>
+
+          </div>
+        )}
+
+        {/* MODAL DRAWER FOR DIRECTORY ITEMS */}
+        {activeDrawer && (
+          <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 print:hidden">
+            <div className="bg-white border border-gray-200/80 w-full max-w-3xl rounded-[2.2rem] shadow-2xl p-8 max-h-[85vh] flex flex-col relative animate-in zoom-in-95 duration-200">
+              
+              <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-teal-50 text-[#0a6c5f] rounded-xl">
+                    {activeDrawer === 'customers' && <Users size={20} />}
+                    {activeDrawer === 'orders' && <ShoppingBag size={20} />}
+                    {activeDrawer === 'inventory' && <Package size={20} />}
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold font-serif text-gray-900 capitalize">
+                      {activeDrawer} Directory Stream
+                    </h2>
+                    <p className="text-xs text-gray-400">Decrypted records for owner {ownerEmail}</p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setActiveDrawer(null)}
+                  className="text-gray-400 hover:text-gray-600 p-2 hover:bg-gray-100 rounded-full cursor-pointer focus:outline-none"
                 >
-                  <RotateCcw size={14} /> Ping Heartbeat
-                </button>
-                <button
-                  onClick={handleSaveDecayConfig}
-                  disabled={isSavingConfig}
-                  className="flex-1 bg-[#0a6c5f] hover:bg-[#08564b] text-white py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-600/20 flex items-center justify-center gap-2 disabled:opacity-70"
-                >
-                  {isSavingConfig ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  Update Constraints
+                  <X size={18} />
                 </button>
               </div>
+
+              {/* Search Filter Bar */}
+              <div className="mb-4 relative">
+                <Search size={14} className="absolute left-3.5 top-3.5 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder={`Search ${activeDrawer}...`}
+                  value={searchFilter}
+                  onChange={(e) => setSearchFilter(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 font-medium text-gray-900"
+                />
+              </div>
+
+              {/* Drawer Content Stream */}
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {filteredDrawerData().length === 0 ? (
+                  <div className="text-center py-12 text-gray-400 text-xs font-medium">
+                    No records found for this business owner.
+                  </div>
+                ) : (
+                  filteredDrawerData().map((item, idx) => (
+                    <div key={item.id || idx} className="p-4 bg-gray-50/80 border border-gray-200/70 rounded-xl text-xs space-y-1">
+                      {activeDrawer === 'customers' && (
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <strong className="text-gray-900 font-bold block">{item.name || 'Unnamed Customer'}</strong>
+                            <span className="text-gray-500 font-mono">{item.email || 'No email registered'}</span>
+                          </div>
+                          <span className="font-mono font-bold text-gray-700 bg-white px-2.5 py-1 rounded border border-gray-200">
+                            {item.phone || 'No Contact'}
+                          </span>
+                        </div>
+                      )}
+
+                      {activeDrawer === 'orders' && (
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <strong className="text-gray-900 font-bold block">Order #{item.id || idx + 1} - {item.customer_name || 'Client'}</strong>
+                            <span className="text-gray-500">{item.title || item.items || 'Standard Pipeline Order'}</span>
+                          </div>
+                          <span className="font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-100">
+                            ₹{item.total_amount || item.amount || 0}
+                          </span>
+                        </div>
+                      )}
+
+                      {activeDrawer === 'inventory' && (
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <strong className="text-gray-900 font-bold block">{item.name || item.item_name || 'Inventory Item'}</strong>
+                            <span className="text-gray-500 font-medium">Stock Reserve</span>
+                          </div>
+                          <span className="font-mono font-bold text-gray-900 bg-white px-2.5 py-1 rounded border border-gray-200">
+                            {item.quantity || item.stock || 0} Units
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-gray-100 flex justify-end">
+                <button
+                  onClick={() => setActiveDrawer(null)}
+                  className="px-5 py-2.5 bg-gray-900 text-white text-xs font-bold uppercase rounded-xl cursor-pointer hover:bg-gray-800 transition-all"
+                >
+                  Close Directory
+                </button>
+              </div>
+
             </div>
           </div>
         )}
-      </div>
 
-      {/* 4. FOOTER */}
-      <div className="w-full mt-4 text-center text-[10px] font-bold text-gray-300 uppercase tracking-widest flex items-center justify-center gap-1.5 pb-2">
-        <ShieldCheck size={12} className={hasActivated ? "text-red-500" : "text-[#0a6c5f]"} /> 
-        Virasat Structural Panic Node // Algorithmic Integrity Monitored.
-      </div>
+      </main>
+
+      {/* 3. FOOTER */}
+      <footer className="py-6 text-center text-[11px] font-medium text-gray-400 shrink-0 print:hidden">
+        Virasat Enterprise Continuity Suite • Nominee Emergency Handover Portal
+      </footer>
+
     </div>
   );
 }

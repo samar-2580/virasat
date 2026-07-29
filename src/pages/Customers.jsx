@@ -24,40 +24,29 @@ export default function Customers() {
     status: 'Active Operational'
   });
 
+  // Fetch customers directly from PostgreSQL database API
   const fetchCustomerWorkspace = useCallback(async () => {
     try {
-      setLoadingInitial(true);
       setErrorMsg('');
 
       const response = await api.customers.getAll();
       const rawCustomers = Array.isArray(response.data) ? response.data : [];
-      
-      // Merge backend items with local deletion and edit tracking
-      const localDeletedIds = JSON.parse(localStorage.getItem('customer_deleted_ids') || '[]');
-      const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
 
-      const mappedCustomers = rawCustomers
-        .filter((client) => !localDeletedIds.includes(client.id))
-        .map((client) => {
-          const locallyStoredStatus = localStorage.getItem(`customer_status_${client.id}`);
-          const merged = {
-            ...client,
-            status: locallyStoredStatus || client.status || 'Active Operational',
-            ...(localUpdates[client.id] || {})
-          };
-          return merged;
-        });
+      const mappedCustomers = rawCustomers.map((client) => ({
+        ...client,
+        status: client.status || 'Active Operational'
+      }));
 
       setCustomers(mappedCustomers);
     } catch (err) {
       console.error("Stakeholder directory sync fault:", err);
-      setErrorMsg('Failed to synchronize stakeholder telemetry nodes.');
+      setErrorMsg('Failed to synchronize stakeholder telemetry nodes with database.');
     } finally {
       setLoadingInitial(false);
     }
   }, []);
 
-  // Safe side-effect execution loop bypassing strict ESLint rules
+  // Deferred execution loop to prevent synchronous state-in-effect ESLint errors
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchCustomerWorkspace();
@@ -91,7 +80,7 @@ export default function Customers() {
     setIsModalOpen(true);
   };
 
-  // Submit Handler (Create or Edit)
+  // Submit Handler (Create or Edit in Database)
   const handleSaveCustomer = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -101,11 +90,7 @@ export default function Customers() {
     const trimmedPhone = formData.phone.trim();
 
     // 1. Strict Non-Blank & Minimum Name Validation
-    if (!trimmedName) {
-      setErrorMsg('Corporate / Client Name cannot be empty or consist only of spaces.');
-      return;
-    }
-    if (trimmedName.length < 2) {
+    if (!trimmedName || trimmedName.length < 2) {
       setErrorMsg('Corporate / Client Name must be at least 2 characters long.');
       return;
     }
@@ -129,80 +114,69 @@ export default function Customers() {
         name: trimmedName,
         email: trimmedEmail,
         phone: trimmedPhone,
-        address: '',
-        notes: ''
+        status: formData.status,
+        address: editingCustomer?.address || '',
+        notes: editingCustomer?.notes || ''
       };
 
       if (editingCustomer) {
-        // Edit Mode: Try API update or persist locally
-        try {
-          if (api.customers.update) {
-            await api.customers.update(editingCustomer.id, payload);
-          }
-        } catch {
-          // Fallback local persistence
-        }
-
-        const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
-        localUpdates[editingCustomer.id] = { ...payload, status: formData.status };
-        localStorage.setItem('customer_local_updates', JSON.stringify(localUpdates));
-        localStorage.setItem(`customer_status_${editingCustomer.id}`, formData.status);
-
+        await api.customers.update(editingCustomer.id, payload);
       } else {
-        // Create Mode
-        const response = await api.customers.create(payload);
-        const newCustomerId = response?.data?.id;
-        if (newCustomerId) {
-          localStorage.setItem(`customer_status_${newCustomerId}`, formData.status);
-        }
+        await api.customers.create(payload);
       }
       
       setIsModalOpen(false);
       setFormData({ name: '', email: '', phone: '', status: 'Active Operational' });
-      await fetchCustomerWorkspace();
+      await fetchCustomerWorkspace(); // Reload directly from backend
     } catch (err) {
       console.error("Failed to commit profile alignment:", err);
-      setErrorMsg('Validation failure or duplicate client credentials detected.');
+      setErrorMsg(
+        err.response?.data?.detail || 
+        err.response?.data?.message || 
+        'Validation failure or duplicate client credentials detected.'
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Inline table-row status change handler
-  const handleStatusChange = (clientId, newStatus) => {
-    localStorage.setItem(`customer_status_${clientId}`, newStatus);
+  // Inline table-row status change handler (Persisted to Database)
+  const handleStatusChange = async (clientId, newStatus) => {
+    const targetCustomer = customers.find(c => c.id === clientId);
+    if (!targetCustomer) return;
 
-    const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
-    if (localUpdates[clientId]) {
-      localUpdates[clientId].status = newStatus;
-    } else {
-      localUpdates[clientId] = { status: newStatus };
-    }
-    localStorage.setItem('customer_local_updates', JSON.stringify(localUpdates));
-
+    // Optimistic UI update
     setCustomers(prev => 
       prev.map(c => c.id === clientId ? { ...c, status: newStatus } : c)
     );
+
+    try {
+      const payload = {
+        name: targetCustomer.name,
+        email: targetCustomer.email,
+        phone: targetCustomer.phone,
+        address: targetCustomer.address || '',
+        notes: targetCustomer.notes || '',
+        status: newStatus
+      };
+      await api.customers.update(clientId, payload);
+    } catch (err) {
+      console.error("Failed to update customer status in database:", err);
+      setErrorMsg('Failed to update status on server. Reverting...');
+      await fetchCustomerWorkspace(); // Revert back to DB state on failure
+    }
   };
 
-  // Delete Customer Profile
+  // Delete Customer Profile (Persisted to Database)
   const handleDeleteCustomer = async (clientId) => {
     try {
-      if (api.customers.delete) {
-        await api.customers.delete(clientId).catch(() => {});
-      }
+      await api.customers.delete(clientId);
+      setCustomers(prev => prev.filter(c => c.id !== clientId));
+      setDeleteConfirmId(null);
     } catch (err) {
-      console.error("API delete failed, applying local removal:", err);
+      console.error("API delete failed:", err);
+      setErrorMsg('Failed to delete customer profile from database.');
     }
-
-    const localDeletedIds = JSON.parse(localStorage.getItem('customer_deleted_ids') || '[]');
-    if (!localDeletedIds.includes(clientId)) {
-      localDeletedIds.push(clientId);
-      localStorage.setItem('customer_deleted_ids', JSON.stringify(localDeletedIds));
-    }
-
-    setCustomers(prev => prev.filter(c => c.id !== clientId));
-    setDeleteConfirmId(null);
   };
 
   // Live Metric Synthesizers
@@ -362,7 +336,6 @@ export default function Customers() {
                             </div>
                           </td>
                           <td className="p-5">
-                            {/* LIVE INTERACTIVE STATUS CONTROLLER */}
                             <div className="relative inline-block">
                               <span className={`text-[10px] font-bold px-2.5 py-1 rounded-md border inline-flex items-center gap-1 ${
                                 isSuspended 
@@ -385,7 +358,6 @@ export default function Customers() {
                             </div>
                           </td>
 
-                          {/* ACTIONS COLUMN (Edit & Delete) */}
                           <td className="p-5 text-right">
                             {deleteConfirmId === client.id ? (
                               <div className="flex items-center justify-end gap-2 animate-in fade-in duration-150">
@@ -431,7 +403,6 @@ export default function Customers() {
             </div>
           </div>
 
-          {/* ATTRIBUTION FOOTER NODE */}
           <div className="w-full shrink-0 text-center text-[10px] font-bold text-gray-300 uppercase tracking-widest flex items-center justify-center gap-1.5 pt-12 pb-4">
             <ShieldCheck size={12} className="text-[#0a6c5f]" /> 
             Stakeholder Identity Validation Layer // Synced Verified.

@@ -17,11 +17,12 @@ export default function AppRouter() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Public Routes */}
+        {/* Public Routes (No Owner Login Required) */}
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/emergency-portal" element={<Emergency />} />
 
-        {/* Protected Dashboard Routes */}
+        {/* Protected Owner Dashboard Routes */}
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/customers" element={<Customers />} />
@@ -29,7 +30,6 @@ export default function AppRouter() {
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/ai-memory" element={<AIMemory />} />
           <Route path="/business-health" element={<BusinessHealth />} />
-          <Route path="/emergency" element={<Emergency />} />
           <Route path="/nominee" element={<Nominee />} />
           <Route path="/settings" element={<Settings />} />
         </Route>

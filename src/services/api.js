@@ -12,21 +12,23 @@ const apiClient = axios.create({
 });
 
 // Interceptor to inject the JWT token into protected routes automatically
-apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('virasat_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+apiClient.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('virasat_token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => {
+    return Promise.reject(error);
   }
-  return config;
-}, (error) => {
-  return Promise.reject(error);
-});
+);
 
 export const api = {
   // 1. Users Authentication
   auth: {
     register: (userData) => apiClient.post('/users/register', userData),
-    // Accepting explicit config headers here to easily transition between JSON and URL Form data formats
     login: (credentials, config = {}) => apiClient.post('/users/login', credentials, config),
   },
 
@@ -40,18 +42,25 @@ export const api = {
   customers: {
     getAll: () => apiClient.get('/customers/'),
     create: (customerData) => apiClient.post('/customers/', customerData),
+    update: (id, customerData) => apiClient.put(`/customers/${id}`, customerData),
+    delete: (id) => apiClient.delete(`/customers/${id}`),
   },
 
   // 4. Order Pipeline Management
   orders: {
     getAll: () => apiClient.get('/orders/'),
     create: (orderData) => apiClient.post('/orders/', orderData),
+    update: (id, orderData) => apiClient.put(`/orders/${id}`, orderData),
+    delete: (id) => apiClient.delete(`/orders/${id}`),
   },
 
   // 5. Inventory Management
   inventory: {
     getAll: () => apiClient.get('/inventory/'),
     add: (itemData) => apiClient.post('/inventory/', itemData),
+    create: (itemData) => apiClient.post('/inventory/', itemData), // Alias for consistency
+    update: (id, itemData) => apiClient.put(`/inventory/${id}`, itemData),
+    delete: (id) => apiClient.delete(`/inventory/${id}`),
   },
 
   // 6. AI Knowledge Memory & Intelligence
@@ -64,10 +73,17 @@ export const api = {
   nominee: {
     get: () => apiClient.get('/nominee/'),
     save: (nomineeData) => apiClient.post('/nominee/', nomineeData),
+    update: (id, nomineeData) => apiClient.put(`/nominee/${id}`, nomineeData),
+    delete: (id) => apiClient.delete(`/nominee/${id}`),
+    triggerEmergency: () => apiClient.post('/nominee/trigger-emergency'),
+    // --- VAULT PROTOCOL & DIRECTIVES CONFIGURATION ---
+    getVaultConfig: () => apiClient.get('/nominee/vault-config'),
+    saveVaultConfig: (configData) => apiClient.post('/nominee/vault-config', configData),
   },
 
   // 8. Emergency System State
   emergency: {
     activate: (payload) => apiClient.post('/emergency/', payload),
+    verify: (payload) => apiClient.post('/emergency/verify', payload), // Unauthenticated verification endpoint
   },
 };

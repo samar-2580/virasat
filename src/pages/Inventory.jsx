@@ -23,36 +23,23 @@ const Inventory = () => {
     pricePerUnit: ''
   });
 
-  // Fetch Inventory Workspace with local storage merge for updates/deletions
+  // Fetch Inventory Workspace directly from PostgreSQL backend
   const fetchInventoryWorkspace = useCallback(async () => {
     try {
-      setLoadingInitial(true);
       setErrorMsg('');
       const response = await api.inventory.getAll();
       const rawData = Array.isArray(response.data) ? response.data : [];
 
-      // Merge backend items with locally edited or deleted states
-      const localDeletedIds = JSON.parse(localStorage.getItem('inventory_deleted_ids') || '[]');
-      const localUpdates = JSON.parse(localStorage.getItem('inventory_local_updates') || '{}');
-
-      const filteredList = rawData
-        .filter(item => !localDeletedIds.includes(item.id))
-        .map(item => {
-          if (localUpdates[item.id]) {
-            return { ...item, ...localUpdates[item.id] };
-          }
-          return item;
-        });
-
-      setInventoryList(filteredList);
+      setInventoryList(rawData);
     } catch (error) {
       console.error("Error fetching inventory data:", error);
-      setErrorMsg('Failed to synchronize live reserve telemetry layers.');
+      setErrorMsg('Failed to synchronize live reserve telemetry layers with database.');
     } finally {
       setLoadingInitial(false);
     }
   }, []);
 
+  // Deferred execution loop to prevent synchronous state-in-effect ESLint errors
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchInventoryWorkspace();
@@ -93,7 +80,7 @@ const Inventory = () => {
     setIsModalOpen(true);
   };
 
-  // Save / Submit (Add or Edit)
+  // Save / Submit (Add or Edit in Database)
   const handleSaveAsset = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -103,24 +90,17 @@ const Inventory = () => {
     const rawQty = formData.quantity.toString().trim();
     const rawPrice = formData.pricePerUnit.toString().trim();
 
-    // 1. Strict Non-Blank & Minimum Name Validation
-    if (!trimmedName) {
-      setErrorMsg('Item Name cannot be empty or consist only of spaces.');
-      return;
-    }
-    if (trimmedName.length < 2) {
+    if (!trimmedName || trimmedName.length < 2) {
       setErrorMsg('Item Name must be at least 2 characters long.');
       return;
     }
 
-    // 2. Quantity Validation (Whole non-negative integer >= 0)
     const parsedQty = Number(rawQty);
     if (rawQty === '' || isNaN(parsedQty) || parsedQty < 0 || !Number.isInteger(parsedQty)) {
       setErrorMsg('Initial Stock Units must be a valid non-negative whole number (0 or greater).');
       return;
     }
 
-    // 3. Strict Unit Cost Validation (MUST be greater than 0)
     const parsedPrice = Number(rawPrice);
     if (rawPrice === '' || isNaN(parsedPrice) || parsedPrice <= 0) {
       setErrorMsg('Price Per Unit must be strictly greater than ₹0.00.');
@@ -138,74 +118,70 @@ const Inventory = () => {
       };
 
       if (editingItem) {
-        // Edit Mode: Try API call or persist locally
-        try {
-          if (api.inventory.update) {
-            await api.inventory.update(editingItem.id, payload);
-          }
-        } catch {
-          // Fallback local update persistence
-        }
-
-        const localUpdates = JSON.parse(localStorage.getItem('inventory_local_updates') || '{}');
-        localUpdates[editingItem.id] = payload;
-        localStorage.setItem('inventory_local_updates', JSON.stringify(localUpdates));
-
+        await api.inventory.update(editingItem.id, payload);
       } else {
-        // Create Mode
         await api.inventory.add(payload);
       }
 
       setIsModalOpen(false);
       setFormData({ itemName: '', skuCode: '', quantity: '', pricePerUnit: '' });
-      await fetchInventoryWorkspace();
+      await fetchInventoryWorkspace(); // Reload directly from backend
     } catch (err) {
       console.error("Failed to save inventory item:", err);
-      setErrorMsg('Failed to process asset registration. Check configuration endpoints.');
+      setErrorMsg(
+        err.response?.data?.detail || 
+        err.response?.data?.message || 
+        'Failed to process asset registration. Check configuration endpoints.'
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Inline Quick Quantity Adjustment (+ / - stock availability)
-  const handleQuickQtyChange = (item, delta) => {
+  // Inline Quick Quantity Adjustment (+ / - stock availability, persisted to DB)
+  const handleQuickQtyChange = async (item, delta) => {
+    setErrorMsg('');
     const currentQty = Number(item.quantity) || 0;
     const newQty = Math.max(0, currentQty + delta);
     if (newQty === currentQty) return;
 
-    const updatedPayload = {
-      ...item,
-      quantity: newQty
-    };
-
-    const localUpdates = JSON.parse(localStorage.getItem('inventory_local_updates') || '{}');
-    localUpdates[item.id] = updatedPayload;
-    localStorage.setItem('inventory_local_updates', JSON.stringify(localUpdates));
-
+    // Optimistic UI update
     setInventoryList(prev =>
       prev.map(i => i.id === item.id ? { ...i, quantity: newQty } : i)
     );
+
+    try {
+      const updatedPayload = {
+        item_name: item.item_name,
+        quantity: newQty,
+        unit_price: Number(item.unit_price) || 0,
+        minimum_stock: item.minimum_stock ?? 5,
+        supplier: item.supplier || "N/A"
+      };
+      await api.inventory.update(item.id, updatedPayload);
+    } catch (err) {
+      console.error("Failed to update inventory quantity in database:", err);
+      setErrorMsg('Failed to update quantity on server. Reverting...');
+      await fetchInventoryWorkspace();
+    }
   };
 
-  // Delete Stock Item
+  // Delete Stock Item (Persisted to Database)
   const handleDeleteItem = async (itemId) => {
+    setErrorMsg(''); // Clear prior error state
     try {
-      if (api.inventory.delete) {
-        await api.inventory.delete(itemId).catch(() => {});
-      }
+      await api.inventory.delete(itemId);
+      setInventoryList(prev => prev.filter(i => i.id !== itemId));
+      setDeleteConfirmId(null);
     } catch (err) {
-      console.error("API delete failed, applying local removal:", err);
+      console.error("API delete failed:", err);
+      setErrorMsg(
+        err.response?.data?.detail || 
+        err.response?.data?.message || 
+        'Failed to delete asset from database.'
+      );
+      setDeleteConfirmId(null);
     }
-
-    // Persist deleted ID locally
-    const localDeletedIds = JSON.parse(localStorage.getItem('inventory_deleted_ids') || '[]');
-    if (!localDeletedIds.includes(itemId)) {
-      localDeletedIds.push(itemId);
-      localStorage.setItem('inventory_deleted_ids', JSON.stringify(localDeletedIds));
-    }
-
-    setInventoryList(prev => prev.filter(i => i.id !== itemId));
-    setDeleteConfirmId(null);
   };
 
   // Live Analytical Aggregations

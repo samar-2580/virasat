@@ -26,9 +26,9 @@ export default function Orders() {
     status: 'Pending'
   });
 
+  // Fetch live orders and customer profiles directly from PostgreSQL backend
   const fetchOrderWorkspace = useCallback(async () => {
     try {
-      setLoadingInitial(true);
       setErrorMsg('');
 
       const [ordersRes, customersRes] = await Promise.all([
@@ -39,31 +39,18 @@ export default function Orders() {
       const rawOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
       const rawCustomers = Array.isArray(customersRes.data) ? customersRes.data : [];
 
-      // Merge backend items with locally edited or deleted states
-      const localDeletedIds = JSON.parse(localStorage.getItem('order_deleted_ids') || '[]');
-      const localUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
-
-      const filteredOrders = rawOrders
-        .filter(order => !localDeletedIds.includes(order.id))
-        .map(order => {
-          if (localUpdates[order.id]) {
-            return { ...order, ...localUpdates[order.id] };
-          }
-          return order;
-        });
-
-      setOrders(filteredOrders);
+      setOrders(rawOrders);
       setCustomers(rawCustomers);
       
     } catch (err) {
       console.error("Order workflow initialization stream faulted:", err);
-      setErrorMsg('Failed to synchronize live clearing engine parameters.');
+      setErrorMsg('Failed to synchronize live clearing engine parameters with database.');
     } finally {
       setLoadingInitial(false);
     }
   }, []);
 
-  // Safe side-effect execution loop bypassing strict ESLint rules
+  // Deferred execution loop to prevent synchronous state-in-effect ESLint errors
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchOrderWorkspace();
@@ -94,7 +81,7 @@ export default function Orders() {
     setIsModalOpen(true);
   };
 
-  // Form Submission Handler (Create or Edit)
+  // Form Submission Handler (Create or Edit in Database)
   const handleSaveOrder = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -126,72 +113,59 @@ export default function Orders() {
       };
 
       if (editingOrder) {
-        // Edit Mode: Try API call or persist locally
-        try {
-          if (api.orders.update) {
-            await api.orders.update(editingOrder.id, payload);
-          }
-        } catch {
-          // Fallback local update persistence
-        }
-
-        const localUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
-        localUpdates[editingOrder.id] = payload;
-        localStorage.setItem('order_local_updates', JSON.stringify(localUpdates));
-
+        await api.orders.update(editingOrder.id, payload);
       } else {
-        // Create Mode
         await api.orders.create(payload);
       }
 
       setIsModalOpen(false);
       setFormData({ customer_id: '', amount: '', status: 'Pending' });
-      await fetchOrderWorkspace();
+      await fetchOrderWorkspace(); // Reload directly from database
     } catch (err) {
       console.error("Failed to commit transactional record alignment:", err);
-      setErrorMsg('Unauthorized context insertion or validation failure.');
+      setErrorMsg(
+        err.response?.data?.detail || 
+        err.response?.data?.message || 
+        'Unauthorized context insertion or validation failure.'
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Inline Status Toggle Handler
-  const handleStatusChange = (orderId, newStatus) => {
+  // Inline Status Toggle Handler (Persisted to Database)
+  const handleStatusChange = async (orderId, newStatus) => {
     const targetOrder = orders.find(o => o.id === orderId);
     if (!targetOrder) return;
 
-    const updatedPayload = {
-      ...targetOrder,
-      status: newStatus
-    };
-
-    const localUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
-    localUpdates[orderId] = updatedPayload;
-    localStorage.setItem('order_local_updates', JSON.stringify(localUpdates));
-
+    // Optimistic UI update
     setOrders(prev =>
       prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o)
     );
+
+    try {
+      const updatedPayload = {
+        ...targetOrder,
+        status: newStatus
+      };
+      await api.orders.update(orderId, updatedPayload);
+    } catch (err) {
+      console.error("Failed to update order status in backend:", err);
+      setErrorMsg('Failed to update order status on server. Reverting...');
+      await fetchOrderWorkspace(); // Revert back to DB state on failure
+    }
   };
 
-  // Delete Order Stream Entry
+  // Delete Order Stream Entry (Persisted to Database)
   const handleDeleteOrder = async (orderId) => {
     try {
-      if (api.orders.delete) {
-        await api.orders.delete(orderId).catch(() => {});
-      }
+      await api.orders.delete(orderId);
+      setOrders(prev => prev.filter(o => o.id !== orderId));
+      setDeleteConfirmId(null);
     } catch (err) {
-      console.error("API delete failed, applying local removal:", err);
+      console.error("API delete failed:", err);
+      setErrorMsg('Failed to delete order entry from database.');
     }
-
-    const localDeletedIds = JSON.parse(localStorage.getItem('order_deleted_ids') || '[]');
-    if (!localDeletedIds.includes(orderId)) {
-      localDeletedIds.push(orderId);
-      localStorage.setItem('order_deleted_ids', JSON.stringify(localDeletedIds));
-    }
-
-    setOrders(prev => prev.filter(o => o.id !== orderId));
-    setDeleteConfirmId(null);
   };
 
   // Metric Calculation Pipelines
@@ -215,7 +189,7 @@ export default function Orders() {
   return (
     <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start mix-blend-normal font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
       
-      {/* 1. HEADER SELECTION */}
+      {/* 1. HEADER SECTION */}
       <div className="w-full mb-8 border-b border-gray-100 pb-6 flex justify-between items-end shrink-0">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
