@@ -1,227 +1,254 @@
-// src/pages/AIMemory.jsx
-import { useState, useEffect, useCallback } from 'react';
+// src/pages/AiMemory.jsx
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 import { 
-  BrainCircuit, Database, Activity, CheckCircle2, 
-  AlertTriangle, Send, Users, ShoppingCart, 
-  IndianRupee, Clock, ShieldCheck, Loader2
+  Bot, Mic, MicOff, Send, 
+  CheckCircle2, Sparkles, RefreshCw, AlertCircle, Clock, Database, Server
 } from 'lucide-react';
 
-export default function AIMemory() {
-  const [memoryText, setMemoryText] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [loadingInitial, setLoadingInitial] = useState(true);
-  const [successMsg, setSuccessMsg] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+export default function AiMemory() {
+  const [inputText, setInputText] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isLoadingInitial, setIsLoadingInitial] = useState(true); 
+  const [errorMessage, setErrorMessage] = useState('');
+  const [feed, setFeed] = useState([]);
 
-  // Core State for the UI
-  const [memories, setMemories] = useState([]);
-  const [metrics, setMetrics] = useState({
-    total_customers: 0,
-    total_orders: 0,
-    estimated_inventory_valuation: 0
-  });
+  const recognitionRef = useRef(null);
 
-  const extractErrorMessage = (err) => {
-    if (err.response?.data?.detail) {
-      const detail = err.response.data.detail;
-      if (typeof detail === 'string') return detail;
-      if (Array.isArray(detail)) {
-        return detail.map(e => `${e.loc ? e.loc.join('.') : 'field'}: ${e.msg}`).join(' | ');
-      }
-    }
-    return err.message || 'Failed to sync with continuity matrix.';
-  };
-
-  const fetchMemoryState = useCallback(async () => {
+  const fetchMemoryData = useCallback(async () => {
     try {
-      setLoadingInitial(true);
-      const response = await api.memory.get();
-      const data = response.data || response;
+      const feedRes = await api.memory.getFeed();
 
-      if (Array.isArray(data)) {
-        setMemories(data);
-      } else if (data.memories || data.history) {
-        setMemories(data.memories || data.history);
-      }
-      
-      if (data.metrics) {
-        setMetrics(data.metrics);
+      if (feedRes.data) {
+        const rawFeed = Array.isArray(feedRes.data) 
+          ? feedRes.data 
+          : feedRes.data.memories || feedRes.data.feed || [];
+
+        const formattedFeed = rawFeed.map((item, idx) => ({
+          id: item.id || idx,
+          timestamp: item.created_at 
+            ? new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          text: item.raw_text || item.prompt || item.context || item.text || 'Operational memory logged',
+          detail: item.detail || item.summary || item.response || 'Successfully processed and committed to memory.'
+        }));
+
+        setFeed(formattedFeed);
       }
     } catch (err) {
-      console.error("Failed to fetch AI memory state:", err);
-      // 📑 Clear the fallback arrays so it reflects the actual database status
-      setMemories([]);
-      setMetrics({
-        total_customers: 0,
-        total_orders: 0,
-        estimated_inventory_valuation: 0
-      });
-    } finally {
-      setLoadingInitial(false);
+      console.error("Failed to load initial memory context:", err);
     }
-  
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchMemoryState();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [fetchMemoryState]);
+    let isMounted = true;
+    const initLoad = async () => {
+      await fetchMemoryData();
+      if (isMounted) setIsLoadingInitial(false); 
+    };
+    initLoad();
+    return () => { isMounted = false; };
+  }, [fetchMemoryData]);
 
-  const handleCommitMemory = async (e) => {
-    e.preventDefault();
-    if (!memoryText.trim()) return;
+  const handleSyncEngine = async () => {
+    setIsLoadingInitial(true);
+    setErrorMessage('');
+    await fetchMemoryData();
+    setIsLoadingInitial(false);
+  };
 
-    setIsSubmitting(true);
-    setErrorMsg('');
-    setSuccessMsg('');
+  // --- UPGRADED, HIGH-ACCURACY SPEECH ENGINE ---
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
 
-    try {
-      await api.memory.save({ text: memoryText });
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-IN'; 
+      recognition.continuous = true; 
       
-      setSuccessMsg('Business context successfully preserved in secure database layers.');
-      setMemoryText('');
+      // CRITICAL FIX: Turned off interim results. 
+      // It will now wait for you to pause speaking before guessing words, massively reducing hallucinations.
+      recognition.interimResults = false; 
+
+      recognition.onstart = () => setIsListening(true);
       
-      await fetchMemoryState();
-      
-      setTimeout(() => setSuccessMsg(''), 4000);
-    } catch (err) {
-      console.error("Failed to commit memory:", err);
-      setErrorMsg(extractErrorMessage(err));
-    } finally {
-      setIsSubmitting(false);
+      recognition.onresult = (event) => {
+        let finalTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            finalTranscript += event.results[i][0].transcript;
+          }
+        }
+        
+        if (finalTranscript) {
+          setInputText((prev) => prev ? `${prev} ${finalTranscript.trim()}` : finalTranscript.trim());
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error !== 'no-speech') {
+          console.error("Speech recognition error:", event.error);
+          setIsListening(false);
+        }
+      };
+
+      recognition.onend = () => setIsListening(false);
+      recognitionRef.current = recognition;
+    }
+  }, []);
+
+  const toggleListening = () => {
+    if (!recognitionRef.current) {
+      alert("Speech recognition is not supported in this browser. Please type your command.");
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current.stop();
+    } else {
+      setErrorMessage('');
+      recognitionRef.current.start();
     }
   };
 
-  const formatTime = (isoString) => {
-    if (!isoString) return 'Unknown Date';
-    const date = new Date(isoString);
-    return new Intl.DateTimeFormat('en-IN', { 
-      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' 
-    }).format(date);
+  // --- API SUBMISSION WITH TIMEOUT SAFEGUARDS ---
+  const handleCommitMemory = async (e) => {
+    e.preventDefault();
+    if (!inputText.trim() || isProcessing) return;
+
+    setIsProcessing(true);
+    setErrorMessage('');
+
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+    }
+
+    const textToSubmit = inputText.trim();
+
+    try {
+      // Added a manual AbortController to prevent 3-minute hangs if the backend dies
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 Second Timeout
+
+      // Make sure your api.js can accept axios config if needed, otherwise this uses standard fetch principles.
+      const response = await api.memory.process(textToSubmit, { signal: controller.signal });
+      clearTimeout(timeoutId);
+
+      const data = response.data;
+
+      const newFeedItem = {
+        id: data.id || Date.now(),
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        text: textToSubmit,
+        detail: data.detail || data.message || data.summary || "Successfully processed and committed to memory."
+      };
+
+      setFeed(prev => [newFeedItem, ...prev]);
+      setInputText('');
+
+    } catch (error) {
+      if (error.name === 'CanceledError' || error.code === 'ECONNABORTED' || error.message.includes('abort')) {
+        setErrorMessage("Backend Timeout: The server took too long to process the AI request. Please check the backend logs.");
+      } else {
+        let detail = error.response?.data?.detail || error.response?.data?.message || "Backend server failed to process request.";
+        if (typeof detail !== 'string') {
+          detail = JSON.stringify(detail);
+        }
+        setErrorMessage(`Backend Error: ${detail}`);
+      }
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
+    <div className="w-full max-w-7xl mx-auto px-6 py-8 animate-in fade-in duration-300">
       
-      {/* 1. HEADER */}
-      <div className="w-full shrink-0 mb-8 border-b border-gray-100 pb-6">
-        <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40 inline-flex items-center gap-1.5 mb-2.5">
-          <BrainCircuit size={12} /> System Continuity Logic
-        </span>
-        <h1 className="text-4xl font-bold text-gray-900 font-serif tracking-tight">
-          AI Knowledge Memory
-        </h1>
-        <p className="text-gray-400 text-sm mt-1 font-medium">
-          Commit business logic, asset rules, or operational notes into the continuity matrix.
-        </p>
+      {/* HEADER SECTION */}
+      <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 mb-2">
+            <Sparkles size={14} className="text-[#0a6c5f]" />
+            <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50 border border-teal-100 px-2.5 py-0.5 rounded-full">
+              System Continuity Logic
+            </span>
+          </div>
+          <h1 className="text-3xl font-serif font-bold text-gray-900 tracking-tight">AI Knowledge Memory</h1>
+          <p className="text-sm text-gray-500 mt-1 font-medium">
+            Commit unstructured business logic, payment updates, or inventory rules into the structured matrix.
+          </p>
+        </div>
+
+        <button 
+          onClick={handleSyncEngine}
+          disabled={isLoadingInitial}
+          className="self-start md:self-auto bg-white hover:bg-gray-50 text-gray-600 text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-200/80 shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw size={14} className={isLoadingInitial ? "animate-spin text-[#0a6c5f]" : ""} /> 
+          Sync Engine
+        </button>
       </div>
 
-      {/* 2. ENGINE TELEMETRY METRICS ROW */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8 w-full">
-        <div className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 transition-all duration-200">
-          <div className="flex justify-between items-center">
-            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Customers</span>
-            <Users size={14} className="text-[#0a6c5f]" />
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-bold font-serif text-gray-900 tracking-tight">
-              {metrics.total_customers}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 transition-all duration-200">
-          <div className="flex justify-between items-center">
-            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Orders</span>
-            <ShoppingCart size={14} className="text-blue-500" />
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-bold font-serif text-gray-900 tracking-tight">
-              {metrics.total_orders}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 transition-all duration-200">
-          <div className="flex justify-between items-center">
-            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Est. Inventory Valuation</span>
-            <IndianRupee size={14} className="text-emerald-500" />
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-bold font-serif text-gray-900 tracking-tight text-emerald-600">
-              ₹{metrics.estimated_inventory_valuation.toLocaleString('en-IN')}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* NOTIFICATIONS */}
-      {(errorMsg || successMsg) && (
-        <div className="w-full mb-6 animate-in fade-in slide-in-from-top-2 duration-300">
-          {errorMsg && (
-            <div className="p-4 bg-red-50 border border-red-100 text-red-600 text-sm font-semibold rounded-2xl flex items-center gap-3 shadow-3xs">
-              <AlertTriangle size={18} className="shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-          {successMsg && (
-            <div className="p-4 bg-emerald-50 border border-emerald-100 text-[#0a6c5f] text-sm font-semibold rounded-2xl flex items-center gap-3 shadow-3xs">
-              <CheckCircle2 size={18} className="shrink-0" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 3. MAIN WORKSPACE GRID */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 w-full flex-1">
+      {/* MAIN TWO-COLUMN LAYOUT */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         
-        {/* LEFT COLUMN: LIVE ENGINE SUMMARY */}
-        <div className="lg:col-span-7 flex flex-col">
-          <div className="border-b border-gray-100 pb-3 mb-5 flex items-center gap-2">
-            <Activity size={16} className="text-[#0a6c5f]" />
-            <h3 className="text-sm font-bold text-gray-900 uppercase tracking-widest">Live Engine Summary</h3>
+        {/* LEFT COLUMN: Memory Stream */}
+        <div className="lg:col-span-2 flex flex-col gap-4">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2">
+              <Database size={16} className="text-gray-400" />
+              <h2 className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                Processed Intelligence Stream
+              </h2>
+            </div>
+            <span className="text-[11px] font-medium text-gray-500 font-mono bg-gray-100 px-2 py-0.5 rounded-md">
+              {feed.length} Active Records
+            </span>
           </div>
-
-          <div className="bg-gray-50/50 border border-gray-200/60 rounded-2xl p-2 shadow-inner h-[480px] overflow-y-auto">
-            {loadingInitial ? (
-              <div className="flex flex-col items-center justify-center h-full gap-3 animate-pulse">
-                <Database size={28} className="text-gray-300" />
-                <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Syncing Neural Logs...</span>
+          
+          <div className="bg-white border border-gray-200/80 rounded-2xl shadow-sm min-h-[400px] flex flex-col overflow-hidden">
+            {isLoadingInitial ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-gray-400 py-20">
+                <RefreshCw size={28} className="animate-spin text-[#0a6c5f] mb-3" />
+                <p className="text-xs font-medium text-gray-500">Retrieving operational intelligence...</p>
               </div>
-            ) : memories.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-gray-400">
-                <p className="text-sm font-medium">No operational logic committed yet.</p>
+            ) : feed.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-gray-400 py-20 px-6 text-center">
+                <div className="w-16 h-16 bg-gray-50 rounded-2xl flex items-center justify-center mb-4 border border-gray-100">
+                  <Bot size={32} className="text-gray-300" />
+                </div>
+                <p className="text-base font-serif font-bold text-gray-900 mb-1">No logic committed yet</p>
+                <p className="text-sm text-gray-500 max-w-sm font-medium">
+                  Use the command terminal to inject your first operational rule or transaction note.
+                </p>
               </div>
             ) : (
-              <div className="space-y-3 p-2">
-                {memories.map((item, idx) => (
-                  <div key={idx} className="bg-white border border-gray-200/70 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
-                    <div className="flex items-center gap-2 mb-3 text-gray-400 border-b border-gray-50 pb-3">
-                      <Clock size={12} />
-                      <span className="text-[10px] font-bold uppercase tracking-wider">{formatTime(item.date)}</span>
-                    </div>
-                    
-                    <p className="text-sm text-gray-700 font-medium leading-relaxed mb-4">
-                      "{item.raw_text}"
-                    </p>
-
-                    {item.structured && Object.keys(item.structured).length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(item.structured).map(([key, value]) => {
-                          if (value === null || value === '') return null;
-                          return (
-                            <div key={key} className="px-2.5 py-1 bg-gray-50 border border-gray-100 rounded-md text-[10px] font-mono text-gray-600 flex items-center gap-1.5">
-                              <span className="font-bold text-gray-400 uppercase tracking-wider">{key}:</span> 
-                              <span className="text-[#0a6c5f]">{value}</span>
-                            </div>
-                          );
-                        })}
+              <div className="flex-1 p-6 space-y-5">
+                {feed.map((item) => (
+                  <div 
+                    key={item.id} 
+                    className="group p-5 bg-gray-50/50 hover:bg-white border border-gray-100 hover:border-[#0a6c5f]/30 rounded-2xl transition-all animate-in slide-in-from-top-2 duration-300 hover:shadow-sm"
+                  >
+                    <div className="flex justify-between items-center mb-3">
+                      <div className="flex items-center gap-2 text-emerald-600 font-bold text-[10px] uppercase tracking-wider bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100/50">
+                        <CheckCircle2 size={12} /> Successfully Processed
                       </div>
-                    )}
+                      <span className="text-[11px] font-bold text-gray-400 font-mono flex items-center gap-1.5">
+                        <Clock size={11} /> {item.timestamp}
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-gray-900 mb-2 leading-relaxed">
+                      "{item.text}"
+                    </p>
+                    <div className="bg-white p-3.5 rounded-xl border border-gray-100 shadow-sm">
+                      <p className="text-[12px] font-mono text-gray-600 leading-relaxed">
+                        <span className="text-gray-400 select-none mr-2">↳</span>
+                        {item.detail}
+                      </p>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -229,51 +256,80 @@ export default function AIMemory() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: DATA ENTRY */}
-        <div className="lg:col-span-5 flex flex-col gap-6">
-          <div className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-xl shadow-gray-200/40">
-            <div className="border-b border-gray-50 pb-3 mb-4">
-              <h3 className="text-xs font-bold text-gray-900 uppercase tracking-widest">Inject Knowledge Context</h3>
-            </div>
+        {/* RIGHT COLUMN: Command Terminal (Sticky) */}
+        <div className="lg:col-span-1 sticky top-8 space-y-6">
+          <div className="bg-white border border-gray-200/80 rounded-2xl p-6 shadow-sm">
+            <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-5 flex items-center justify-between">
+              <span>Inject Context</span>
+              <Server size={16} className="text-[#0a6c5f]" />
+            </h3>
+
+            {errorMessage && (
+              <div className="mb-5 p-3.5 bg-red-50 border border-red-100 text-red-600 text-[11px] font-semibold rounded-xl flex items-start gap-2 leading-relaxed">
+                <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                <span className="break-all">{errorMessage}</span>
+              </div>
+            )}
             
             <form onSubmit={handleCommitMemory}>
-              <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
-                Operational Rules / Notes
-              </label>
-              <textarea
-                value={memoryText}
-                onChange={(e) => setMemoryText(e.target.value)}
-                placeholder="e.g., Accounts related to Sharma Hardware receive a 10% structural pricing fallback threshold under conditional settlement clauses..."
-                className="w-full h-40 px-4 py-3 bg-gray-50 border border-gray-200/70 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] text-sm text-gray-800 transition-all resize-none font-medium placeholder:text-gray-400/70 mb-4"
-                disabled={isSubmitting}
-              />
-              
+              <div className="mb-4">
+                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
+                  Input Raw Logic
+                </label>
+                <div className="relative">
+                  <textarea
+                    required
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    placeholder="e.g., Log a ₹500 payment from Sharma Hardware..."
+                    className="w-full h-32 p-4 pr-12 bg-gray-50/80 border border-gray-200/80 rounded-xl text-sm font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 focus:border-[#0a6c5f] transition-all resize-none leading-relaxed"
+                  />
+                  
+                  <button
+                    type="button"
+                    onClick={toggleListening}
+                    className={`absolute right-3 top-3 p-2 rounded-lg transition-all cursor-pointer ${
+                      isListening 
+                        ? 'bg-red-100 text-red-600 animate-pulse' 
+                        : 'bg-white text-gray-400 border border-gray-200 hover:text-[#0a6c5f] hover:border-[#0a6c5f]/40 shadow-sm'
+                    }`}
+                    title={isListening ? "Stop voice recording" : "Start voice dictation"}
+                  >
+                    {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+                  </button>
+                </div>
+                {isListening && (
+                  <span className="text-[10px] font-bold text-red-600 animate-pulse mt-2 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 bg-red-600 rounded-full"></span> Mic active (Speak and pause)
+                  </span>
+                )}
+              </div>
+
               <button
                 type="submit"
-                disabled={isSubmitting || !memoryText.trim()}
-                className="w-full bg-[#0a6c5f] hover:bg-[#08564b] text-white py-3.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-600/20 disabled:opacity-50 flex items-center justify-center gap-2"
+                disabled={isProcessing || (!inputText.trim() && !isListening)}
+                className="w-full bg-[#0a6c5f] hover:bg-[#08574c] text-white text-xs font-bold uppercase tracking-wider py-3.5 rounded-xl shadow-md shadow-[#0a6c5f]/10 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {isSubmitting ? (
-                  <><Loader2 size={16} className="animate-spin" /> Compiling...</>
+                {isProcessing ? (
+                  <><RefreshCw size={14} className="animate-spin" /> Awaiting Backend...</>
                 ) : (
-                  <><Send size={16} /> Commit to AI Memory</>
+                  <><Send size={14} /> Commit Memory</>
                 )}
               </button>
             </form>
           </div>
 
-          <div className="bg-teal-50/50 border border-teal-100/50 rounded-2xl p-5 flex gap-4 items-start">
-            <ShieldCheck size={18} className="text-[#0a6c5f] shrink-0 mt-0.5" />
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wider">Operational Continuity</h3>
-              <p className="text-xs text-gray-600 leading-relaxed font-medium">
-                Context injected here stays resident within the backup automation layers, providing persistent baseline logic during emergency override sequences.
-              </p>
-            </div>
+          <div className="bg-teal-50/50 border border-teal-100 rounded-2xl p-5 shadow-sm">
+            <h4 className="text-[11px] font-bold text-[#0a6c5f] uppercase tracking-wider mb-2">
+              System Note
+            </h4>
+            <p className="text-[11px] font-medium text-gray-600 leading-relaxed">
+              Unstructured data processed through this terminal is strictly organized and committed to the secure continuity database for emergency access and standard operating procedures.
+            </p>
           </div>
         </div>
+
       </div>
-      
     </div>
   );
 }

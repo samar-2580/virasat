@@ -63,10 +63,12 @@ export const api = {
     delete: (id) => apiClient.delete(`/inventory/${id}`),
   },
 
-  // 6. AI Knowledge Memory & Intelligence
-  ai: {
-    commitMemory: (payload) => apiClient.post('/memory/', payload),
-    getSummary: () => apiClient.get('/summary'),
+  // 6. AI Knowledge Memory & Intelligence (Gemini 2.5 Flash)
+  memory: {
+    // Fixed: The backend explicitly expects "raw_text", not "context"
+    process: (text) => apiClient.post('/memory', { raw_text: text }),
+    getStats: () => apiClient.get('/memory/stats'),
+    getFeed: () => apiClient.get('/memory')
   },
 
   // 7. Nominee Management
