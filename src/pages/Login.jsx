@@ -102,7 +102,7 @@ export default function Login() {
 
       {/* 2. CENTERED AUTH CARD */}
       <main className="flex-1 flex items-center justify-center px-4 py-8">
-        <div className="w-full max-w-md bg-white border border-gray-200/80 rounded-[2.2rem] p-8 sm:p-10 shadow-xl shadow-gray-200/40">
+        <div className="w-full max-w-md bg-white border border-gray-200/80 rounded-[2.2rem] p-5 sm:p-8 lg:p-10 shadow-xl shadow-gray-200/40">
           
           {/* Card Title */}
           <div className="text-center mb-8">

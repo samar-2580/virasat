@@ -187,10 +187,10 @@ export default function Orders() {
   };
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start mix-blend-normal font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
+    <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start mix-blend-normal font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
       
       {/* 1. HEADER SECTION */}
-      <div className="w-full mb-8 border-b border-gray-100 pb-6 flex justify-between items-end shrink-0">
+      <div className="w-full mb-8 border-b border-gray-100 pb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
             Transactional Flow Core
@@ -205,7 +205,7 @@ export default function Orders() {
 
         <button 
           onClick={handleOpenCreateModal}
-          className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center gap-2"
+          className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center justify-center gap-2 self-start sm:self-auto"
         >
           <Plus size={14} /> Create Order
         </button>
@@ -293,7 +293,7 @@ export default function Orders() {
 
           {/* 3. TRANSACTION LEDGER GRID */}
           <div className="bg-white border border-gray-200/60 rounded-[2rem] shadow-xl shadow-gray-200/30 overflow-hidden flex-1 flex flex-col">
-            <div className="overflow-x-auto w-full">
+            <div className="w-full overflow-x-auto shadow-xs rounded-xl border border-gray-100">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-gray-100 bg-gray-50/40">
@@ -323,7 +323,7 @@ export default function Orders() {
                           <td className="p-5 text-xs font-mono font-bold text-gray-500">
                             #{order?.id?.toString().slice(-8).toUpperCase() || `TRX-${idx}`}
                           </td>
-                          <td className={`p-5 text-sm font-semibold ${clientName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
+                          <td className={`p-5 text-sm font-semibold truncate max-w-[140px] sm:max-w-none ${clientName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
                             {clientName}
                           </td>
                           <td className="p-5 text-sm font-bold font-serif text-gray-900">

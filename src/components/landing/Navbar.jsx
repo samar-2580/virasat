@@ -5,7 +5,7 @@ import { Button } from '../ui/Button';
 
 export const Navbar = () => {
   return (
-    <nav className="fixed w-full z-50 bg-white/80 backdrop-blur-md border-b border-gray-100 px-8 py-4 flex items-center justify-between">
+    <nav className="fixed w-full z-50 bg-white/80 backdrop-blur-md border-b border-gray-100 px-4 sm:px-8 py-4 flex items-center justify-between">
       <Link to="/" className="flex items-center gap-2 text-[#0F766E] font-bold text-2xl">
         <ShieldAlert size={28} /> Virasat
       </Link>

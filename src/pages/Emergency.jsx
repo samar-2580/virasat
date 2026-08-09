@@ -100,7 +100,7 @@ export default function Emergency() {
         emergencyContact: vConfig.emergencyContact || vConfig.emergency_contact || vConfig.emergency_contacts || ''
       });
 
-      // EXACT FIX: Target "business_snapshot" based on your Network Tab payload
+      // Target "business_snapshot" based on payload
       const snapshot = data.business_snapshot || data.snapshot || {};
       
       setRawCustomers(Array.isArray(snapshot.customers) ? snapshot.customers : Array.isArray(data.customers) ? data.customers : []);
@@ -127,6 +127,33 @@ export default function Emergency() {
     }
   };
 
+  // Helper to dynamically resolve real customer name for orders
+  const getOrderCustomerName = (order) => {
+    if (!order) return 'Customer Profile';
+    
+    // 1. Check direct properties on the order payload
+    const directName = order.customer_name || order.customerName || order.client_name || order.clientName || order.customer?.name;
+    if (directName && typeof directName === 'string' && directName.trim() && directName.trim().toLowerCase() !== 'client') {
+      return directName.trim();
+    }
+
+    // 2. Cross-reference customer_id against the rawCustomers array
+    const targetId = order.customer_id || order.customerId;
+    if (targetId && Array.isArray(rawCustomers) && rawCustomers.length > 0) {
+      const matchedCustomer = rawCustomers.find(c => String(c.id) === String(targetId));
+      if (matchedCustomer && matchedCustomer.name && matchedCustomer.name.trim()) {
+        return matchedCustomer.name.trim();
+      }
+    }
+
+    // 3. Fallback to customer email or clean fallback
+    if (order.customer_email || order.email) {
+      return order.customer_email || order.email;
+    }
+
+    return 'Customer Profile';
+  };
+
   const filteredDrawerData = () => {
     const term = searchFilter.toLowerCase();
     if (activeDrawer === 'customers') {
@@ -136,9 +163,11 @@ export default function Emergency() {
       );
     }
     if (activeDrawer === 'orders') {
-      return rawOrders.filter(o => 
-        (o.customer_name || o.title || o.id || '').toString().toLowerCase().includes(term)
-      );
+      return rawOrders.filter(o => {
+        const resolvedCustomer = getOrderCustomerName(o);
+        const searchTarget = `${resolvedCustomer} ${o.title || o.items || ''} ${o.id || ''}`.toLowerCase();
+        return searchTarget.includes(term);
+      });
     }
     if (activeDrawer === 'inventory') {
       return rawInventory.filter(i => 
@@ -152,7 +181,7 @@ export default function Emergency() {
     <div className="min-h-screen bg-[#FAFBFD] flex flex-col justify-between font-sans antialiased selection:bg-teal-100 print:bg-white print:p-0 print:min-h-0">
       
       {/* 1. TOP ENTERPRISE NAVBAR */}
-      <header className="w-full max-w-7xl mx-auto px-6 py-6 flex items-center justify-between shrink-0 print:hidden">
+      <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shrink-0 print:hidden">
         <div className="flex items-center gap-2.5">
           <Shield size={24} className="text-[#0a6c5f]" />
           <span className="font-serif font-bold text-2xl text-gray-900 tracking-tight">
@@ -191,12 +220,12 @@ export default function Emergency() {
       </header>
 
       {/* 2. MAIN VIEWPORT */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-6 py-6 flex flex-col justify-center print:p-0 print:max-w-none">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col justify-center print:p-0 print:max-w-none">
         
         {!isUnlocked ? (
           /* PHASE 1: LOCKED SECURITY GATEWAY */
           <div className="max-w-md mx-auto w-full print:hidden my-auto">
-            <div className="bg-white border border-gray-200/80 rounded-[2.2rem] p-8 sm:p-10 shadow-xl shadow-gray-200/40 relative overflow-hidden">
+            <div className="bg-white border border-gray-200/80 rounded-[2.2rem] p-5 sm:p-10 shadow-xl shadow-gray-200/40 relative overflow-hidden">
               
               <div className="text-center mb-8">
                 <div className="w-14 h-14 bg-red-50 border border-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-2xs">
@@ -456,7 +485,7 @@ export default function Emergency() {
         {/* MODAL DRAWER FOR DIRECTORY ITEMS */}
         {activeDrawer && (
           <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 print:hidden">
-            <div className="bg-white border border-gray-200/80 w-full max-w-3xl rounded-[2.2rem] shadow-2xl p-8 max-h-[85vh] flex flex-col relative animate-in zoom-in-95 duration-200">
+            <div className="bg-white border border-gray-200/80 w-full max-w-3xl rounded-[2.2rem] shadow-2xl p-4 sm:p-8 max-h-[90vh] overflow-y-auto flex flex-col relative animate-in zoom-in-95 duration-200">
               
               <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-4">
                 <div className="flex items-center gap-2.5">
@@ -516,7 +545,9 @@ export default function Emergency() {
                       {activeDrawer === 'orders' && (
                         <div className="flex justify-between items-center">
                           <div>
-                            <strong className="text-gray-900 font-bold block">Order #{item.id || idx + 1} - {item.customer_name || 'Client'}</strong>
+                            <strong className="text-gray-900 font-bold block">
+                              Order #{item.id || idx + 1} - {getOrderCustomerName(item)}
+                            </strong>
                             <span className="text-gray-500">{item.title || item.items || 'Standard Pipeline Order'}</span>
                           </div>
                           <span className="font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-100">

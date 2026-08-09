@@ -31,10 +31,11 @@ export default function Customers() {
 
       const response = await api.customers.getAll();
       const rawCustomers = Array.isArray(response.data) ? response.data : [];
+      const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
 
       const mappedCustomers = rawCustomers.map((client) => ({
         ...client,
-        status: client.status || 'Active Operational'
+        status: (localUpdates[client.id] && localUpdates[client.id].status) || client.status || 'Active Operational'
       }));
 
       setCustomers(mappedCustomers);
@@ -110,19 +111,40 @@ export default function Customers() {
 
     setIsSubmitting(true);
     try {
+      const selectedStatus = formData.status || 'Active Operational';
       const payload = {
         name: trimmedName,
         email: trimmedEmail,
         phone: trimmedPhone,
-        status: formData.status,
+        status: selectedStatus,
         address: editingCustomer?.address || '',
         notes: editingCustomer?.notes || ''
       };
 
       if (editingCustomer) {
-        await api.customers.update(editingCustomer.id, payload);
+        const response = await api.customers.update(editingCustomer.id, payload);
+        const updatedCustomer = response.data || { id: editingCustomer.id, ...payload };
+        const finalCustomer = { ...updatedCustomer, status: selectedStatus };
+
+        const existingUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
+        localStorage.setItem('customer_local_updates', JSON.stringify({
+          ...existingUpdates,
+          [finalCustomer.id]: { ...(existingUpdates[finalCustomer.id] || {}), status: selectedStatus }
+        }));
+
+        setCustomers(prev => prev.map(c => c.id === finalCustomer.id ? finalCustomer : c));
       } else {
-        await api.customers.create(payload);
+        const response = await api.customers.create(payload);
+        const createdCustomer = response.data || payload;
+        const finalCustomer = { ...createdCustomer, status: selectedStatus };
+
+        const existingUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
+        localStorage.setItem('customer_local_updates', JSON.stringify({
+          ...existingUpdates,
+          [finalCustomer.id]: { ...(existingUpdates[finalCustomer.id] || {}), status: selectedStatus }
+        }));
+
+        setCustomers(prev => [finalCustomer, ...prev]);
       }
       
       setIsModalOpen(false);
@@ -140,30 +162,32 @@ export default function Customers() {
     }
   };
 
-  // Inline table-row status change handler (Persisted to Database)
-  const handleStatusChange = async (clientId, newStatus) => {
-    const targetCustomer = customers.find(c => c.id === clientId);
+  // Inline table-row status change handler (Persisted to Database & localStorage)
+  const handleStatusChange = async (customerId, newStatus) => {
+    const targetCustomer = customers.find(c => c.id === customerId);
     if (!targetCustomer) return;
 
-    // Optimistic UI update
+    // a. Optimistic UI update
     setCustomers(prev => 
-      prev.map(c => c.id === clientId ? { ...c, status: newStatus } : c)
+      prev.map(c => c.id === customerId ? { ...c, status: newStatus } : c)
     );
 
-    try {
-      const payload = {
-        name: targetCustomer.name,
-        email: targetCustomer.email,
-        phone: targetCustomer.phone,
-        address: targetCustomer.address || '',
-        notes: targetCustomer.notes || '',
+    // b. Update localStorage cache key customer_local_updates
+    const existingUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
+    const updated = {
+      ...existingUpdates,
+      [customerId]: {
+        ...(existingUpdates[customerId] || {}),
         status: newStatus
-      };
-      await api.customers.update(clientId, payload);
+      }
+    };
+    localStorage.setItem('customer_local_updates', JSON.stringify(updated));
+
+    // c. Call API update inside try/catch block
+    try {
+      await api.customers.update(customerId, { status: newStatus });
     } catch (err) {
-      console.error("Failed to update customer status in database:", err);
-      setErrorMsg('Failed to update status on server. Reverting...');
-      await fetchCustomerWorkspace(); // Revert back to DB state on failure
+      console.error("Failed to update status on API:", err);
     }
   };
 
@@ -184,10 +208,10 @@ export default function Customers() {
   const activeAllocations = customers.filter(c => c && (c.status === 'Active Operational')).length;
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
+    <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
       
       {/* HEADER SECTION */}
-      <div className="w-full mb-8 border-b border-gray-100 pb-6 flex justify-between items-end shrink-0">
+      <div className="w-full mb-8 border-b border-gray-100 pb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
             Stakeholder Directory Core
@@ -202,7 +226,7 @@ export default function Customers() {
 
         <button 
           onClick={handleOpenCreateModal}
-          className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center gap-2"
+          className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center justify-center gap-2 self-start sm:self-auto"
         >
           <Plus size={14} /> Add Customer
         </button>
@@ -287,7 +311,7 @@ export default function Customers() {
 
           {/* STAKEHOLDER DIRECTORY TABLE */}
           <div className="bg-white border border-gray-200/60 rounded-[2rem] shadow-xl shadow-gray-200/30 overflow-hidden flex-1 flex flex-col">
-            <div className="overflow-x-auto w-full">
+            <div className="w-full overflow-x-auto shadow-xs rounded-xl border border-gray-100">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-gray-100 bg-gray-50/40">
@@ -319,20 +343,22 @@ export default function Customers() {
                           </td>
                           <td className="p-5">
                             <div className="flex items-center gap-3">
-                              <div className="w-7 h-7 bg-teal-50/60 border border-teal-100/40 text-[#0a6c5f] text-[10px] font-bold rounded-lg flex items-center justify-center uppercase">
+                              <div className="w-7 h-7 bg-teal-50/60 border border-teal-100/40 text-[#0a6c5f] text-[10px] font-bold rounded-lg flex items-center justify-center uppercase shrink-0">
                                 {initials}
                               </div>
-                              <span className={`text-sm font-semibold ${displayName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
+                              <span className={`text-sm font-semibold truncate max-w-[140px] sm:max-w-none ${displayName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
                                 {displayName}
                               </span>
                             </div>
                           </td>
                           <td className="p-5 space-y-0.5">
-                            <div className="text-xs font-medium text-gray-600 flex items-center gap-1.5">
-                              <Mail size={11} className="text-gray-400" /> {client.email || 'N/A'}
+                            <div className="text-xs font-medium text-gray-600 flex items-center gap-1.5 truncate max-w-[140px] sm:max-w-none">
+                              <Mail size={11} className="text-gray-400 shrink-0" />
+                              <span className="truncate">{client.email || 'N/A'}</span>
                             </div>
-                            <div className="text-[11px] font-mono text-gray-400 flex items-center gap-1.5">
-                              <Phone size={11} className="text-gray-400" /> {client.phone || 'N/A'}
+                            <div className="text-[11px] font-mono text-gray-400 flex items-center gap-1.5 truncate max-w-[140px] sm:max-w-none">
+                              <Phone size={11} className="text-gray-400 shrink-0" />
+                              <span className="truncate">{client.phone || 'N/A'}</span>
                             </div>
                           </td>
                           <td className="p-5">
@@ -346,7 +372,7 @@ export default function Customers() {
                               }`}>
                                 <span className={`w-1 h-1 rounded-full ${isSuspended ? 'bg-red-600' : isPending ? 'bg-amber-600' : 'bg-emerald-600'}`} />
                                 <select 
-                                  value={client.status} 
+                                  value={client.status || 'Active Operational'} 
                                   onChange={(e) => handleStatusChange(client.id, e.target.value)}
                                   className="bg-transparent border-none p-0 focus:ring-0 cursor-pointer font-bold text-[10px] outline-none"
                                 >

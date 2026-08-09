@@ -190,10 +190,10 @@ const Inventory = () => {
   const outOfStockCount = inventoryList.filter(item => (Number(item.quantity) || 0) === 0).length;
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto mix-blend-normal font-sans text-gray-800 antialiased">
+    <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto mix-blend-normal font-sans text-gray-800 antialiased">
       
       {/* 1. TOP HEADER FRAMEWORK */}
-      <div className="flex justify-between items-end mb-10 border-b border-gray-100 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-10 border-b border-gray-100 pb-6">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
             Secure Reserve Registry
@@ -207,7 +207,7 @@ const Inventory = () => {
         </div>
         <button
           onClick={handleOpenCreateModal}
-          className="bg-[#0a6c5f] hover:bg-[#08564b] text-white px-5 py-2.5 rounded-full text-xs font-bold tracking-wider uppercase flex items-center gap-2 transition-all active:scale-98 shadow-md"
+          className="bg-[#0a6c5f] hover:bg-[#08564b] text-white px-5 py-2.5 rounded-full text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition-all active:scale-98 shadow-md self-start sm:self-auto"
         >
           <Plus size={14} />
           Register Asset
@@ -307,133 +307,135 @@ const Inventory = () => {
 
           {/* 3. HIGH FIDELITY ASSET TABLE WORKSPACE */}
           <div className="bg-white border border-gray-200/70 rounded-2xl shadow-3xs overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-gray-50/70 border-b border-gray-200/60">
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Item Details</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Availability</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Unit Cost</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Registry Reference / SKU</th>
-                  <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 bg-white">
-                {inventoryList.length === 0 ? (
-                  <tr>
-                    <td colSpan="5" className="px-6 py-16 text-center text-sm text-gray-400 font-normal">
-                      No core assets found matching active portfolio constraints.
-                    </td>
+            <div className="w-full overflow-x-auto shadow-xs rounded-xl border border-gray-100">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-gray-50/70 border-b border-gray-200/60">
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Item Details</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Availability</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Unit Cost</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400">Registry Reference / SKU</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-wider text-gray-400 text-right">Actions</th>
                   </tr>
-                ) : (
-                  inventoryList.map((item, index) => {
-                    const qty = Number(item.quantity) || 0;
-                    const isOutOfStock = qty === 0;
-                    const displayName = item.item_name && item.item_name.trim() ? item.item_name.trim() : 'Unnamed Asset';
+                </thead>
+                <tbody className="divide-y divide-gray-100 bg-white">
+                  {inventoryList.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="px-6 py-16 text-center text-sm text-gray-400 font-normal">
+                        No core assets found matching active portfolio constraints.
+                      </td>
+                    </tr>
+                  ) : (
+                    inventoryList.map((item, index) => {
+                      const qty = Number(item.quantity) || 0;
+                      const isOutOfStock = qty === 0;
+                      const displayName = item.item_name && item.item_name.trim() ? item.item_name.trim() : 'Unnamed Asset';
 
-                    return (
-                      <tr key={item.id || index} className="hover:bg-gray-50/40 transition-colors group">
-                        <td className="px-6 py-4.5">
-                          <div className="flex items-center gap-3">
-                            <div className={`p-2 rounded-xl border ${isOutOfStock ? 'bg-gray-50 text-gray-400 border-gray-100' : 'bg-teal-50/40 text-[#0a6c5f] border-teal-100/30'}`}>
-                              <Package size={15} />
-                            </div>
-                            <span className={`text-sm font-semibold group-hover:text-[#0a6c5f] transition-colors ${displayName === 'Unnamed Asset' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
-                              {displayName}
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* Availability Column with Quick Adjust Controls */}
-                        <td className="px-6 py-4.5">
-                          <div className="flex items-center gap-2">
-                            <div className="flex items-center bg-gray-50 border border-gray-200/70 rounded-lg p-0.5">
-                              <button
-                                onClick={() => handleQuickQtyChange(item, -1)}
-                                disabled={qty <= 0}
-                                title="Deplete Stock (-1)"
-                                className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 disabled:opacity-30 disabled:hover:bg-transparent transition-all"
-                              >
-                                <Minus size={11} />
-                              </button>
-                              <span className={`px-2 text-xs font-bold font-mono ${isOutOfStock ? 'text-gray-400' : 'text-gray-800'}`}>
-                                {qty}
+                      return (
+                        <tr key={item.id || index} className="hover:bg-gray-50/40 transition-colors group">
+                          <td className="px-6 py-4.5">
+                            <div className="flex items-center gap-3">
+                              <div className={`p-2 rounded-xl border shrink-0 ${isOutOfStock ? 'bg-gray-50 text-gray-400 border-gray-100' : 'bg-teal-50/40 text-[#0a6c5f] border-teal-100/30'}`}>
+                                <Package size={15} />
+                              </div>
+                              <span className={`text-sm font-semibold group-hover:text-[#0a6c5f] transition-colors truncate max-w-[140px] sm:max-w-none ${displayName === 'Unnamed Asset' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
+                                {displayName}
                               </span>
-                              <button
-                                onClick={() => handleQuickQtyChange(item, 1)}
-                                title="Increment Stock (+1)"
-                                className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 transition-all"
-                              >
-                                <Plus size={11} />
-                              </button>
                             </div>
+                          </td>
 
-                            {isOutOfStock ? (
-                              <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 bg-red-50 text-red-600 rounded-sm border border-red-100">
-                                Depleted
-                              </span>
-                            ) : qty <= 3 ? (
-                              <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 bg-amber-50 text-amber-600 rounded-sm border border-amber-100">
-                                Low Reserve
-                              </span>
-                            ) : null}
-                          </div>
-                        </td>
+                          {/* Availability Column with Quick Adjust Controls */}
+                          <td className="px-6 py-4.5">
+                            <div className="flex items-center gap-2">
+                              <div className="flex items-center bg-gray-50 border border-gray-200/70 rounded-lg p-0.5">
+                                <button
+                                  onClick={() => handleQuickQtyChange(item, -1)}
+                                  disabled={qty <= 0}
+                                  title="Deplete Stock (-1)"
+                                  className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 disabled:opacity-30 disabled:hover:bg-transparent transition-all"
+                                >
+                                  <Minus size={11} />
+                                </button>
+                                <span className={`px-2 text-xs font-bold font-mono ${isOutOfStock ? 'text-gray-400' : 'text-gray-800'}`}>
+                                  {qty}
+                                </span>
+                                <button
+                                  onClick={() => handleQuickQtyChange(item, 1)}
+                                  title="Increment Stock (+1)"
+                                  className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 transition-all"
+                                >
+                                  <Plus size={11} />
+                                </button>
+                              </div>
 
-                        <td className="px-6 py-4.5 text-sm font-semibold text-gray-900 font-mono">
-                          {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(item.unit_price) || 0)}
-                        </td>
-
-                        <td className="px-6 py-4.5 text-sm text-gray-400 font-medium font-mono">
-                          {!item.supplier || item.supplier === "N/A" || !item.supplier.trim() ? (
-                            <span className="text-gray-300 italic">Unassigned</span>
-                          ) : (
-                            item.supplier
-                          )}
-                        </td>
-
-                        {/* Actions Column (Edit & Delete) */}
-                        <td className="px-6 py-4.5 text-right">
-                          {deleteConfirmId === item.id ? (
-                            <div className="flex items-center justify-end gap-2 animate-in fade-in duration-150">
-                              <span className="text-[10px] font-bold text-red-600 uppercase">Confirm?</span>
-                              <button
-                                onClick={() => handleDeleteItem(item.id)}
-                                className="px-2 py-1 bg-red-600 text-white rounded-md text-[10px] font-bold uppercase hover:bg-red-700 transition-all shadow-2xs"
-                              >
-                                Yes
-                              </button>
-                              <button
-                                onClick={() => setDeleteConfirmId(null)}
-                                className="px-2 py-1 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase hover:bg-gray-200 transition-all"
-                              >
-                                No
-                              </button>
+                              {isOutOfStock ? (
+                                <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 bg-red-50 text-red-600 rounded-sm border border-red-100">
+                                  Depleted
+                                </span>
+                              ) : qty <= 3 ? (
+                                <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 bg-amber-50 text-amber-600 rounded-sm border border-amber-100">
+                                  Low Reserve
+                                </span>
+                              ) : null}
                             </div>
-                          ) : (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => handleOpenEditModal(item)}
-                                title="Edit Asset / Modify Rate"
-                                className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all"
-                              >
-                                <Edit2 size={14} />
-                              </button>
-                              <button
-                                onClick={() => setDeleteConfirmId(item.id)}
-                                title="Delete Asset"
-                                className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                          </td>
+
+                          <td className="px-6 py-4.5 text-sm font-semibold text-gray-900 font-mono">
+                            {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(item.unit_price) || 0)}
+                          </td>
+
+                          <td className="px-6 py-4.5 text-sm text-gray-400 font-medium font-mono truncate max-w-[140px] sm:max-w-none">
+                            {!item.supplier || item.supplier === "N/A" || !item.supplier.trim() ? (
+                              <span className="text-gray-300 italic">Unassigned</span>
+                            ) : (
+                              item.supplier
+                            )}
+                          </td>
+
+                          {/* Actions Column (Edit & Delete) */}
+                          <td className="px-6 py-4.5 text-right">
+                            {deleteConfirmId === item.id ? (
+                              <div className="flex items-center justify-end gap-2 animate-in fade-in duration-150">
+                                <span className="text-[10px] font-bold text-red-600 uppercase">Confirm?</span>
+                                <button
+                                  onClick={() => handleDeleteItem(item.id)}
+                                  className="px-2 py-1 bg-red-600 text-white rounded-md text-[10px] font-bold uppercase hover:bg-red-700 transition-all shadow-2xs"
+                                >
+                                  Yes
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirmId(null)}
+                                  className="px-2 py-1 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase hover:bg-gray-200 transition-all"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => handleOpenEditModal(item)}
+                                  title="Edit Asset / Modify Rate"
+                                  className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all"
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirmId(item.id)}
+                                  title="Delete Asset"
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* PAGE RUNTIME INSIGNIA FOOTER */}

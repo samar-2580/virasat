@@ -165,10 +165,10 @@ export default function AiMemory() {
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-6 py-8 animate-in fade-in duration-300">
+    <div className="w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 animate-in fade-in duration-300">
       
       {/* HEADER SECTION */}
-      <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-2">
             <Sparkles size={14} className="text-[#0a6c5f]" />
@@ -176,7 +176,7 @@ export default function AiMemory() {
               System Continuity Logic
             </span>
           </div>
-          <h1 className="text-3xl font-serif font-bold text-gray-900 tracking-tight">AI Knowledge Memory</h1>
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif font-bold text-gray-900 tracking-tight">AI Knowledge Memory</h1>
           <p className="text-sm text-gray-500 mt-1 font-medium">
             Commit unstructured business logic, payment updates, or inventory rules into the structured matrix.
           </p>
@@ -185,7 +185,7 @@ export default function AiMemory() {
         <button 
           onClick={handleSyncEngine}
           disabled={isLoadingInitial}
-          className="self-start md:self-auto bg-white hover:bg-gray-50 text-gray-600 text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-200/80 shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+          className="self-start sm:self-auto bg-white hover:bg-gray-50 text-gray-600 text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-200/80 shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
         >
           <RefreshCw size={14} className={isLoadingInitial ? "animate-spin text-[#0a6c5f]" : ""} /> 
           Sync Engine
@@ -257,7 +257,7 @@ export default function AiMemory() {
         </div>
 
         {/* RIGHT COLUMN: Command Terminal (Sticky) */}
-        <div className="lg:col-span-1 sticky top-8 space-y-6">
+        <div className="lg:col-span-1 lg:sticky top-8 space-y-6">
           <div className="bg-white border border-gray-200/80 rounded-2xl p-6 shadow-sm">
             <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-5 flex items-center justify-between">
               <span>Inject Context</span>

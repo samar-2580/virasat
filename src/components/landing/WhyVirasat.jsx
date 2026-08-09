@@ -10,7 +10,7 @@ export const WhyVirasat = () => {
   ];
 
   return (
-    <section id="about" className="py-24 px-8 bg-white">
+    <section id="about" className="p-4 sm:p-6 lg:p-8 bg-white">
       <SectionTitle title="Virasat vs. Traditional Methods" />
       <div className="max-w-3xl mx-auto border border-gray-100 rounded-3xl overflow-hidden shadow-sm">
         <div className="grid grid-cols-2 bg-gray-50 p-4 font-bold text-sm text-gray-600">

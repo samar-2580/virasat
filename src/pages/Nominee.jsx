@@ -5,7 +5,7 @@ import {
   Users, UserCheck, ShieldCheck, Mail, Phone, RefreshCw, 
   Edit2, Trash2, Plus, X, Lock, Key, FileText, Eye, EyeOff,
   Loader2, ShieldAlert, CheckCircle2, UserX, AlertCircle,
-  Shield, Building2, AlertTriangle
+  Building2, AlertTriangle
 } from 'lucide-react';
 
 export default function Nominee() {
@@ -23,7 +23,7 @@ export default function Nominee() {
   const [isVaultConfigured, setIsVaultConfigured] = useState(false);
   
   const [vaultConfig, setVaultConfig] = useState({
-    securityPin: '', // No default - User must explicitly set this
+    securityPin: '', // Empty by default for new users
     accessProtocol: 'Instant PIN Access',
     sopNotes: '',
     bankAccountRef: '',
@@ -92,26 +92,45 @@ export default function Nominee() {
 
       setNominees(cleanNominees);
 
-      // Fetch Vault Config directly from backend
+      // Fetch Vault Config from Backend
       if (api.nominee.getVaultConfig) {
         const vRes = await api.nominee.getVaultConfig();
-        const vData = vRes.data || vRes;
+        const vData = vRes?.data || vRes || {};
         
-        const fetchedPin = vData.securityPin || vData.security_pin || '';
-        
-        // Treat as unconfigured if empty or using old default "4012"
-        if (fetchedPin && fetchedPin !== '4012') {
-          setVaultConfig({
-            securityPin: fetchedPin,
-            accessProtocol: vData.accessProtocol || vData.access_protocol || 'Instant PIN Access',
-            sopNotes: vData.sopNotes || vData.sop_notes || '',
-            bankAccountRef: vData.bankAccountRef || vData.bank_account_ref || '',
-            emergencyContact: vData.emergencyContact || vData.emergency_contact || ''
-          });
+        // Unpack nested vault_config if present
+        const cfg = vData.vault_config || vData.vaultConfig || vData.config || vData;
+
+        const rawPin = (cfg.securityPin || cfg.security_pin || cfg.pin || vData.securityPin || vData.security_pin || vData.pin || '').toString().trim();
+        const rawSop = cfg.sopNotes || cfg.sop_notes || cfg.sop_directives || vData.sopNotes || vData.sop_notes || '';
+        const rawBank = cfg.bankAccountRef || cfg.bank_account_ref || cfg.bank_references || vData.bankAccountRef || vData.bank_account_ref || '';
+        const rawContact = cfg.emergencyContact || cfg.emergency_contact || cfg.emergency_contacts || vData.emergencyContact || vData.emergency_contact || '';
+
+        // Filter out system default placeholders to identify fresh, unconfigured users
+        const systemDefaultPins = ['12345', '4012', '1234', '0000', '123456'];
+        const explicitUnconfigured = vData.is_configured === false || vData.has_pin === false || cfg.is_configured === false || cfg.has_pin === false;
+        const hasCustomPin = Boolean(rawPin && rawPin.length >= 4 && !systemDefaultPins.includes(rawPin));
+
+        const isArmed = !explicitUnconfigured && hasCustomPin;
+
+        if (isArmed) {
           setIsVaultConfigured(true);
+          setVaultConfig({
+            securityPin: rawPin,
+            accessProtocol: 'Instant PIN Access',
+            sopNotes: rawSop,
+            bankAccountRef: rawBank,
+            emergencyContact: rawContact
+          });
         } else {
+          // Unconfigured state for new users: Keep inputs blank & show warning banner
           setIsVaultConfigured(false);
-          setVaultConfig(prev => ({ ...prev, securityPin: '' })); // Ensure it's blank
+          setVaultConfig({
+            securityPin: '',
+            accessProtocol: 'Instant PIN Access',
+            sopNotes: '',
+            bankAccountRef: '',
+            emergencyContact: ''
+          });
         }
       }
 
@@ -125,7 +144,6 @@ export default function Nominee() {
     }
   }, []);
 
-  // Safely bypasses the strict setState-in-effect linter rule
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchNomineeRegistry(false);
@@ -223,7 +241,9 @@ export default function Nominee() {
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (!vaultConfig.securityPin || vaultConfig.securityPin.trim().length < 4) {
+    const activePin = (vaultConfig.securityPin || '').trim();
+
+    if (!activePin || activePin.length < 4) {
       setErrorMsg("A Security PIN of at least 4 characters is required to arm the vault.");
       return;
     }
@@ -231,12 +251,20 @@ export default function Nominee() {
     setIsSavingVault(true);
 
     try {
+      // Pass complete multi-format payload ensuring backend schema compatibility
       const payload = {
-        security_pin: vaultConfig.securityPin.trim(),
-        access_protocol: vaultConfig.accessProtocol,
+        security_pin: activePin,
+        securityPin: activePin,
+        pin: activePin,
+        access_protocol: 'Instant PIN Access',
+        accessProtocol: 'Instant PIN Access',
         sop_notes: vaultConfig.sopNotes,
+        sopNotes: vaultConfig.sopNotes,
         bank_account_ref: vaultConfig.bankAccountRef,
-        emergency_contact: vaultConfig.emergencyContact
+        bankAccountRef: vaultConfig.bankAccountRef,
+        emergency_contact: vaultConfig.emergencyContact,
+        emergencyContact: vaultConfig.emergencyContact,
+        is_configured: true
       };
 
       if (api.nominee.saveVaultConfig) {
@@ -257,15 +285,15 @@ export default function Nominee() {
   };
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
+    <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100 relative">
       
       {/* HEADER SECTION */}
-      <div className="mb-8 border-b border-gray-100 pb-6 flex justify-between items-end shrink-0">
+      <div className="mb-8 border-b border-gray-100 pb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50/60 px-2.5 py-1 rounded-md border border-teal-100/40">
             Succession & Continuity Vault
           </span>
-          <h1 className="text-4xl font-bold text-gray-900 font-serif tracking-tight mt-2.5">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif font-bold text-gray-900 tracking-tight mt-2.5">
             Nominee Registry & Security Protocol
           </h1>
           <p className="text-gray-400 text-sm mt-1 font-medium">
@@ -273,10 +301,10 @@ export default function Nominee() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <button 
             onClick={() => fetchNomineeRegistry(true)}
-            className="bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold tracking-wider px-4 py-3 rounded-xl border border-gray-200 shadow-3xs flex items-center gap-2 uppercase transition-all active:scale-98 cursor-pointer"
+            className="bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold tracking-wider px-4 py-3 rounded-xl border border-gray-200 shadow-3xs flex items-center justify-center gap-2 uppercase transition-all active:scale-98 cursor-pointer"
           >
             <RefreshCw size={13} className={`text-gray-400 ${loading ? "animate-spin text-[#0a6c5f]" : ""}`} />
             Sync Registry
@@ -284,7 +312,7 @@ export default function Nominee() {
 
           <button
             onClick={handleOpenCreateModal}
-            className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center gap-2 cursor-pointer"
+            className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
           >
             <Plus size={14} /> Add Nominee
           </button>
@@ -431,15 +459,15 @@ export default function Nominee() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setIsPreviewOpen(true)}
-                  className="px-4 py-2 bg-gray-50 hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-3xs cursor-pointer"
+                  className="px-4 py-2 bg-gray-50 hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-3xs cursor-pointer"
                 >
                   <Eye size={13} /> Preview Nominee View
                 </button>
-                <span className={`text-[10px] font-bold px-3 py-2 rounded-xl border flex items-center gap-1 ${
+                <span className={`text-[10px] font-bold px-3 py-2 rounded-xl border flex items-center justify-center gap-1 ${
                   isVaultConfigured 
                     ? 'text-emerald-600 bg-emerald-50 border-emerald-100' 
                     : 'text-amber-600 bg-amber-50 border-amber-100'
@@ -463,7 +491,7 @@ export default function Nominee() {
             )}
 
             <form onSubmit={handleSaveVault} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-5 bg-gray-50/50 rounded-2xl border border-gray-100">
+              <div className="p-5 bg-gray-50/50 rounded-2xl border border-gray-100">
                 <div>
                   <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
@@ -490,24 +518,6 @@ export default function Nominee() {
                   />
                   <p className="text-[10px] text-gray-400 mt-1.5 font-medium">
                     Nominees must enter this secret PIN to decrypt business records.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                    <Shield size={12} className="text-[#0a6c5f]" /> Verification Trigger Protocol
-                  </label>
-                  <select
-                    value={vaultConfig.accessProtocol}
-                    onChange={(e) => setVaultConfig({ ...vaultConfig, accessProtocol: e.target.value })}
-                    className="w-full px-4 py-3 bg-white border border-gray-200/80 rounded-xl text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/10 focus:border-[#0a6c5f]"
-                  >
-                    <option value="Instant PIN Access">Instant PIN Verification (Direct Unlocking)</option>
-                    <option value="24-Hour Safety Approval Window">24-Hour Security Approval Window (Safety Buffer)</option>
-                    <option value="Multi-Beneficiary Approval">Dual-Nominee Approval Required</option>
-                  </select>
-                  <p className="text-[10px] text-gray-400 mt-1.5 font-medium">
-                    Defines the verification protocol required before data decryption is granted.
                   </p>
                 </div>
               </div>
@@ -576,7 +586,7 @@ export default function Nominee() {
       {/* MODAL DRAWER (ADD / EDIT NOMINEE) */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white border border-gray-200/60 w-full max-w-xl rounded-[2rem] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200 relative">
+          <div className="bg-white border border-gray-200/60 w-full max-w-full sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-[2rem] shadow-2xl p-6 sm:p-8 animate-in zoom-in-95 duration-200 relative">
             <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] block mb-1">
@@ -656,7 +666,7 @@ export default function Nominee() {
       {/* INTERACTIVE PREVIEW MODAL */}
       {isPreviewOpen && (
         <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white border border-gray-200/50 w-full max-w-2xl rounded-[2rem] shadow-2xl overflow-hidden p-8 animate-in zoom-in-95 duration-200 relative max-h-[90vh] overflow-y-auto">
+          <div className="bg-white border border-gray-200/50 w-full max-w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-[2rem] shadow-2xl p-6 sm:p-8 animate-in zoom-in-95 duration-200 relative">
             <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
               <div className="flex items-center gap-2">
                 <ShieldCheck size={20} className="text-[#0a6c5f]" />
@@ -671,7 +681,7 @@ export default function Nominee() {
               <div className="p-5 bg-gray-900 text-white rounded-2xl space-y-3 font-mono">
                 <div className="flex justify-between items-center border-b border-gray-800 pb-2">
                   <span className="text-teal-400 font-bold uppercase text-[10px]">Decrypted Security Record</span>
-                  <span className="text-gray-400 text-[10px]">{vaultConfig.accessProtocol}</span>
+                  <span className="text-emerald-400 font-bold text-[10px]">Instant PIN Access</span>
                 </div>
                 <div>
                   <strong className="text-gray-400 block text-[10px] uppercase">Bank Reference Notes:</strong>

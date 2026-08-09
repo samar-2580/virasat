@@ -219,15 +219,15 @@ export default function BusinessHealth() {
   const strokeDashoffset = circumference - (healthData.healthScore / 100) * circumference;
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto mix-blend-normal font-sans text-gray-800 antialiased selection:bg-teal-100/60">
+    <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto mix-blend-normal font-sans text-gray-800 antialiased selection:bg-teal-100/60">
       
       {/* 1. HEADER FRAMEWORK */}
-      <div className="flex justify-between items-end mb-10 border-b border-gray-100 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-10 border-b border-gray-100 pb-6">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#0a6c5f] bg-teal-50 px-2.5 py-1 rounded-md border border-teal-100/40">
             Business Diagnostics & Integrity Core
           </span>
-          <h1 className="text-4xl font-bold text-gray-900 font-serif tracking-tight mt-2.5">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif font-bold text-gray-900 tracking-tight mt-2.5">
             Business Health Analytics
           </h1>
           <p className="text-gray-400 text-sm mt-1 font-medium">
@@ -237,7 +237,7 @@ export default function BusinessHealth() {
         <button 
           onClick={handleRunAudit}
           disabled={loading || isAuditing}
-          className="bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold tracking-wider px-5 py-2.5 rounded-full border border-gray-200 shadow-3xs hover:shadow-2xs active:scale-[0.98] transition-all flex items-center gap-2 uppercase disabled:opacity-50"
+          className="bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold tracking-wider px-5 py-2.5 rounded-full border border-gray-200 shadow-3xs hover:shadow-2xs active:scale-[0.98] transition-all flex items-center gap-2 uppercase disabled:opacity-50 self-start sm:self-auto"
         >
           <RefreshCw size={13} className={`text-gray-400 ${isAuditing || loading ? "animate-spin text-[#0a6c5f]" : ""}`} />
           {isAuditing ? 'Auditing Vector...' : 'Run Analytics Audit'}

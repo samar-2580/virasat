@@ -13,8 +13,8 @@ export default function Settings() {
   ];
 
   return (
-    <div className="p-8 bg-[#F5F7FA] min-h-[calc(100vh-4rem)] font-['Inter']">
-      <h1 className="text-2xl font-bold text-gray-900 mb-8">Settings</h1>
+    <div className="p-4 sm:p-6 lg:p-8 bg-[#F5F7FA] min-h-[calc(100vh-4rem)] font-sans">
+      <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif font-bold text-gray-900 tracking-tight mb-8">Settings</h1>
 
       <div className="flex flex-col lg:flex-row gap-8">
         {/* Sidebar Tabs */}
@@ -36,7 +36,7 @@ export default function Settings() {
         </div>
 
         {/* Settings Content */}
-        <div className="flex-1 bg-white rounded-[20px] p-8 shadow-sm border border-gray-100">
+        <div className="flex-1 bg-white rounded-[20px] p-4 sm:p-6 lg:p-8 shadow-sm border border-gray-100">
           <h2 className="text-lg font-bold text-gray-900 mb-6 capitalize">{activeTab} Settings</h2>
           
           <div className="space-y-6 max-w-xl">

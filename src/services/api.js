@@ -1,5 +1,6 @@
 // src/services/api.js
 import axios from 'axios';
+import toast from 'react-hot-toast';
 
 // Fall back directly to the live deployment URL if the environment config fails to resolve
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://virasat-backend.vercel.app';
@@ -21,6 +22,78 @@ apiClient.interceptors.request.use(
     return config;
   },
   (error) => {
+    return Promise.reject(error);
+  }
+);
+
+// Interceptor to handle API response errors and show styled toast notifications
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const serverMessage = error.response?.data?.message || error.response?.data?.error;
+    const status = error.response?.status;
+
+    if (status === 401) {
+      const requestUrl = error.config?.url || '';
+      const currentPath = window.location.pathname;
+      const isAuthEndpoint =
+        requestUrl.includes('/login') ||
+        requestUrl.includes('/auth') ||
+        requestUrl.includes('/verify') ||
+        requestUrl.includes('/emergency');
+      const isAuthPage = currentPath === '/login' || currentPath.startsWith('/emergency');
+
+      if (!isAuthEndpoint && !isAuthPage) {
+        toast.error('Session expired. Please log in again.', {
+          style: {
+            border: '1px solid #0a6c5f',
+            padding: '12px 16px',
+            color: '#1f2937',
+          },
+          iconTheme: {
+            primary: '#0a6c5f',
+            secondary: '#ffffff',
+          },
+        });
+      }
+
+      return Promise.reject(error);
+    }
+
+    let message = serverMessage;
+
+    if (!message) {
+      switch (status) {
+        case 403:
+          message = "You do not have permission to perform this action.";
+          break;
+        case 404:
+          message = "Requested resource not found.";
+          break;
+        case 405:
+          message = "Service endpoint configuration error (405). Please contact support.";
+          break;
+        case 500:
+          message = "Server issue encountered. Please try again later.";
+          break;
+        default:
+          message = "Unable to reach server. Please check your connection.";
+          break;
+      }
+    }
+
+    toast.error(message, {
+      style: {
+        border: '1px solid #0a6c5f',
+        padding: '12px 16px',
+        color: '#1f2937',
+      },
+      iconTheme: {
+        primary: '#0a6c5f',
+        secondary: '#ffffff',
+      },
+    });
+
     return Promise.reject(error);
   }
 );

@@ -28,7 +28,7 @@ export default function Dashboard() {
     chartData: [],
     urgentAlerts: [],
     pendingOrders: [],
-    nomineeStatus: 'Aman Kumar',
+    nomineeStatus: 'No Nominee Registered',
     vaultEncrypted: true
   });
 
@@ -48,7 +48,18 @@ export default function Dashboard() {
       const rawCustomers = Array.isArray(customersRes.data) ? customersRes.data : [];
       const rawOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
       const rawInventory = Array.isArray(inventoryRes.data) ? inventoryRes.data : [];
-      const nomineeData = nomineeRes?.data ? (Array.isArray(nomineeRes.data) ? nomineeRes.data[0] : nomineeRes.data) : null;
+      let resolvedNomineeName = 'No Nominee Registered';
+      if (nomineeRes?.data) {
+        const targetNominee = Array.isArray(nomineeRes.data) ? nomineeRes.data[0] : nomineeRes.data;
+        if (typeof targetNominee === 'string' && targetNominee.trim()) {
+          resolvedNomineeName = targetNominee.trim();
+        } else if (targetNominee && typeof targetNominee === 'object') {
+          const candidateName = targetNominee.name || targetNominee.full_name || targetNominee.nominee_name || targetNominee.beneficiary_name;
+          if (candidateName && typeof candidateName === 'string' && candidateName.trim()) {
+            resolvedNomineeName = candidateName.trim();
+          }
+        }
+      }
 
       // --- MERGE LOCAL STORAGE OVERRIDES FOR TRUE DATA ACCURACY ---
       
@@ -142,7 +153,7 @@ export default function Dashboard() {
         chartData: chronologicalTimeline.map(c => ({ label: c.label, value: c.value })),
         urgentAlerts: criticalAlerts,
         pendingOrders: activePending,
-        nomineeStatus: nomineeData?.name ? nomineeData.name : 'Aman Kumar',
+        nomineeStatus: resolvedNomineeName,
         vaultEncrypted: true
       });
 
@@ -166,7 +177,7 @@ export default function Dashboard() {
   const maxChartVal = Math.max(...chartValuesArray, 500);
 
   return (
-    <div className="p-10 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100">
+    <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100">
       
       {/* 1. HEADER SECTION & NAVIGATION SHORTCUTS */}
       <div className="w-full mb-8 border-b border-gray-100 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4 shrink-0">
@@ -179,7 +190,7 @@ export default function Dashboard() {
               <Activity size={10} className="animate-pulse" /> Engine Synced
             </span>
           </div>
-          <h1 className="text-4xl font-bold text-gray-900 font-serif tracking-tight mt-2.5">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif font-bold text-gray-900 tracking-tight mt-2.5">
             Virasat Command Console
           </h1>
           <p className="text-gray-400 text-sm mt-1 font-medium">
@@ -188,7 +199,7 @@ export default function Dashboard() {
         </div>
 
         {/* Quick Shortcut Buttons */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           <button
             onClick={() => navigate('/orders')}
             className="px-3.5 py-2 bg-gray-50 hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-3xs"
@@ -225,7 +236,7 @@ export default function Dashboard() {
       ) : (
         <>
           {/* 2. AGGREGATE CORE METRICS CARD GRID */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8 w-full shrink-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8 w-full shrink-0">
             {/* CARD A: REVENUE */}
             <div 
               onClick={() => navigate('/orders')}
@@ -398,7 +409,11 @@ export default function Dashboard() {
                       <Users size={14} className="text-gray-400" />
                       <span className="text-xs font-semibold text-gray-600">Registered Proxy</span>
                     </div>
-                    <span className="text-[10px] font-bold text-[#0a6c5f] bg-teal-50 border border-teal-100 px-2 py-0.5 rounded-sm">
+                    <span className={`text-[10px] font-bold border px-2 py-0.5 rounded-sm ${
+                      dashboardData.nomineeStatus === 'No Nominee Registered'
+                        ? 'text-gray-500 bg-gray-50 border-gray-200'
+                        : 'text-[#0a6c5f] bg-teal-50 border-teal-100'
+                    }`}>
                       {dashboardData.nomineeStatus}
                     </span>
                   </div>
@@ -432,7 +447,7 @@ export default function Dashboard() {
           </div>
 
           {/* 4. DYNAMIC OPERATIONAL ALERT PANELS */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full items-start">
             
             {/* BOX 1: URGENT ASSET WARNINGS */}
             <div className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs min-h-[170px] flex flex-col justify-between">

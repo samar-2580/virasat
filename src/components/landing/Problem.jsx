@@ -10,7 +10,7 @@ export const Problem = () => {
   ];
 
   return (
-    <section className="py-24 px-8 bg-white">
+    <section className="p-4 sm:p-6 lg:p-8 bg-white">
       <SectionTitle 
         title="Every Business Has One Hidden Risk" 
         subtitle="Unpreparedness is the silent partner of every small business owner." 
