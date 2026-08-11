@@ -8,7 +8,6 @@ import {
   Brain, 
   HeartPulse, 
   UserCheck, 
-  Settings,
   Shield,
   X
 } from 'lucide-react';
@@ -22,7 +21,6 @@ export default function Sidebar({ isMobileMenuOpen = false, setIsMobileMenuOpen 
     { path: '/ai-memory', name: 'AI Memory', icon: Brain },
     { path: '/business-health', name: 'Business Health', icon: HeartPulse },
     { path: '/nominee', name: 'Nominee Vault', icon: UserCheck },
-    { path: '/settings', name: 'Settings', icon: Settings },
   ];
 
   const handleClose = () => {

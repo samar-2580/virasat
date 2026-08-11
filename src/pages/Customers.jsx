@@ -31,11 +31,10 @@ export default function Customers() {
 
       const response = await api.customers.getAll();
       const rawCustomers = Array.isArray(response.data) ? response.data : [];
-      const localUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
 
       const mappedCustomers = rawCustomers.map((client) => ({
         ...client,
-        status: (localUpdates[client.id] && localUpdates[client.id].status) || client.status || 'Active Operational'
+        status: client.status || 'Active Operational'
       }));
 
       setCustomers(mappedCustomers);
@@ -122,29 +121,9 @@ export default function Customers() {
       };
 
       if (editingCustomer) {
-        const response = await api.customers.update(editingCustomer.id, payload);
-        const updatedCustomer = response.data || { id: editingCustomer.id, ...payload };
-        const finalCustomer = { ...updatedCustomer, status: selectedStatus };
-
-        const existingUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
-        localStorage.setItem('customer_local_updates', JSON.stringify({
-          ...existingUpdates,
-          [finalCustomer.id]: { ...(existingUpdates[finalCustomer.id] || {}), status: selectedStatus }
-        }));
-
-        setCustomers(prev => prev.map(c => c.id === finalCustomer.id ? finalCustomer : c));
+        await api.customers.update(editingCustomer.id, payload);
       } else {
-        const response = await api.customers.create(payload);
-        const createdCustomer = response.data || payload;
-        const finalCustomer = { ...createdCustomer, status: selectedStatus };
-
-        const existingUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
-        localStorage.setItem('customer_local_updates', JSON.stringify({
-          ...existingUpdates,
-          [finalCustomer.id]: { ...(existingUpdates[finalCustomer.id] || {}), status: selectedStatus }
-        }));
-
-        setCustomers(prev => [finalCustomer, ...prev]);
+        await api.customers.create(payload);
       }
       
       setIsModalOpen(false);
@@ -162,32 +141,35 @@ export default function Customers() {
     }
   };
 
-  // Inline table-row status change handler (Persisted to Database & localStorage)
+  // Inline table-row status change handler (Smooth Optimistic Updates)
   const handleStatusChange = async (customerId, newStatus) => {
     const targetCustomer = customers.find(c => c.id === customerId);
     if (!targetCustomer) return;
+    const previousStatus = targetCustomer.status;
 
-    // a. Optimistic UI update
+    // 1. Instant optimistic UI update (No table flicker)
     setCustomers(prev => 
       prev.map(c => c.id === customerId ? { ...c, status: newStatus } : c)
     );
 
-    // b. Update localStorage cache key customer_local_updates
-    const existingUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
-    const updated = {
-      ...existingUpdates,
-      [customerId]: {
-        ...(existingUpdates[customerId] || {}),
-        status: newStatus
-      }
-    };
-    localStorage.setItem('customer_local_updates', JSON.stringify(updated));
-
-    // c. Call API update inside try/catch block
     try {
-      await api.customers.update(customerId, { status: newStatus });
+      // 2. Persist directly to backend without full-page re-fetching
+      await api.customers.update(customerId, {
+        name: targetCustomer.name,
+        email: targetCustomer.email,
+        phone: targetCustomer.phone,
+        status: newStatus,
+        address: targetCustomer.address || '',
+        notes: targetCustomer.notes || ''
+      });
     } catch (err) {
       console.error("Failed to update status on API:", err);
+      setErrorMsg('Failed to update status on server. Reverting...');
+      
+      // 3. Revert state if backend request fails
+      setCustomers(prev => 
+        prev.map(c => c.id === customerId ? { ...c, status: previousStatus } : c)
+      );
     }
   };
 

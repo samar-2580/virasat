@@ -1,5 +1,5 @@
 // src/pages/Nominee.jsx
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../services/api';
 import { 
   Users, UserCheck, ShieldCheck, Mail, Phone, RefreshCw, 
@@ -12,18 +12,29 @@ export default function Nominee() {
   const [nominees, setNominees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [vaultErrorMsg, setVaultErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   
+  // Lifecycle & Timer Safeguards
+  const isMountedRef = useRef(true);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   // Emergency Vault Protocol State
   const [showPin, setShowPin] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isSavingVault, setIsSavingVault] = useState(false);
-  
-  // Vault configuration status (False if no custom PIN is set in the DB)
   const [isVaultConfigured, setIsVaultConfigured] = useState(false);
   
   const [vaultConfig, setVaultConfig] = useState({
-    securityPin: '', // Empty by default for new users
+    securityPin: '',
     accessProtocol: 'Instant PIN Access',
     sopNotes: '',
     bankAccountRef: '',
@@ -48,7 +59,7 @@ export default function Nominee() {
     const detail = err?.response?.data?.detail;
     if (typeof detail === 'string') {
       if (detail.includes('psycopg2') || detail.includes('UndefinedColumn') || detail.includes('SQL')) {
-        return 'Database Connection Notice: Please verify backend service migrations.';
+        return 'Database Notice: Please verify backend service migrations.';
       }
       return detail;
     }
@@ -61,15 +72,17 @@ export default function Nominee() {
   // 1. FETCH NOMINEE DIRECTORY & VAULT CONFIG FROM BACKEND API
   const fetchNomineeRegistry = useCallback(async (isManualRefresh = false) => {
     try {
-      if (isManualRefresh) {
+      if (isManualRefresh && isMountedRef.current) {
         setLoading(true);
         setErrorMsg('');
+        setVaultErrorMsg('');
       }
 
       // Fetch Nominees
-      const response = await api.nominee.get();
-      let rawData = [];
+      const response = await api.nominee.get().catch(() => []);
+      if (!isMountedRef.current) return;
 
+      let rawData = [];
       if (Array.isArray(response)) rawData = response;
       else if (Array.isArray(response?.data)) rawData = response.data;
       else if (Array.isArray(response?.data?.data)) rawData = response.data.data;
@@ -92,55 +105,71 @@ export default function Nominee() {
 
       setNominees(cleanNominees);
 
-      // Fetch Vault Config from Backend
+      // Fetch Vault Config from Backend (Seamless Root-Spreading & Dual-Case Key Support)
       if (api.nominee.getVaultConfig) {
-        const vRes = await api.nominee.getVaultConfig();
-        const vData = vRes?.data || vRes || {};
-        
-        // Unpack nested vault_config if present
-        const cfg = vData.vault_config || vData.vaultConfig || vData.config || vData;
+        try {
+          const vRes = await api.nominee.getVaultConfig();
+          if (!isMountedRef.current) return;
 
-        const rawPin = (cfg.securityPin || cfg.security_pin || cfg.pin || vData.securityPin || vData.security_pin || vData.pin || '').toString().trim();
-        const rawSop = cfg.sopNotes || cfg.sop_notes || cfg.sop_directives || vData.sopNotes || vData.sop_notes || '';
-        const rawBank = cfg.bankAccountRef || cfg.bank_account_ref || cfg.bank_references || vData.bankAccountRef || vData.bank_account_ref || '';
-        const rawContact = cfg.emergencyContact || cfg.emergency_contact || cfg.emergency_contacts || vData.emergencyContact || vData.emergency_contact || '';
+          const vData = vRes?.data || vRes || {};
+          const cfg = vData.vault_config || vData.vaultConfig || vData.config || vData;
 
-        // Filter out system default placeholders to identify fresh, unconfigured users
-        const systemDefaultPins = ['12345', '4012', '1234', '0000', '123456'];
-        const explicitUnconfigured = vData.is_configured === false || vData.has_pin === false || cfg.is_configured === false || cfg.has_pin === false;
-        const hasCustomPin = Boolean(rawPin && rawPin.length >= 4 && !systemDefaultPins.includes(rawPin));
+          // Extract raw string values across both root spread and nested object payloads
+          const rawPin = (cfg.security_pin ?? cfg.securityPin ?? cfg.pin ?? vData.security_pin ?? vData.securityPin ?? vData.pin ?? '').toString().trim();
+          const rawSop = (cfg.sop_notes ?? cfg.sopNotes ?? cfg.sop_directives ?? vData.sop_notes ?? vData.sopNotes ?? '').toString().trim();
+          const rawBank = (cfg.bank_account_ref ?? cfg.bankAccountRef ?? cfg.bank_references ?? vData.bank_account_ref ?? vData.bankAccountRef ?? '').toString().trim();
+          const rawContact = (cfg.emergency_contact ?? cfg.emergencyContact ?? cfg.emergency_contacts ?? vData.emergency_contact ?? vData.emergencyContact ?? '').toString().trim();
 
-        const isArmed = !explicitUnconfigured && hasCustomPin;
+          // Strict Backend-Aligned Arming Evaluation
+          const isExplicitlyConfigured = vData.is_configured === true || cfg.is_configured === true;
+          const hasValidFields = Boolean(rawPin.length >= 4 && rawBank.length >= 3 && rawContact.length >= 3 && rawSop.length >= 5);
 
-        if (isArmed) {
-          setIsVaultConfigured(true);
-          setVaultConfig({
-            securityPin: rawPin,
-            accessProtocol: 'Instant PIN Access',
-            sopNotes: rawSop,
-            bankAccountRef: rawBank,
-            emergencyContact: rawContact
-          });
-        } else {
-          // Unconfigured state for new users: Keep inputs blank & show warning banner
-          setIsVaultConfigured(false);
-          setVaultConfig({
-            securityPin: '',
-            accessProtocol: 'Instant PIN Access',
-            sopNotes: '',
-            bankAccountRef: '',
-            emergencyContact: ''
-          });
+          const isArmed = isExplicitlyConfigured && hasValidFields;
+
+          if (isArmed) {
+            setIsVaultConfigured(true);
+            setVaultConfig({
+              securityPin: rawPin,
+              accessProtocol: 'Instant PIN Access',
+              sopNotes: rawSop,
+              bankAccountRef: rawBank,
+              emergencyContact: rawContact
+            });
+          } else {
+            // Pristine unconfigured state for brand-new users
+            setIsVaultConfigured(false);
+            setVaultConfig({
+              securityPin: '',
+              accessProtocol: 'Instant PIN Access',
+              sopNotes: '',
+              bankAccountRef: '',
+              emergencyContact: ''
+            });
+          }
+        } catch {
+          // If vault config API throws 404 or fails, safely initialize pristine unconfigured state
+          if (isMountedRef.current) {
+            setIsVaultConfigured(false);
+            setVaultConfig({
+              securityPin: '',
+              accessProtocol: 'Instant PIN Access',
+              sopNotes: '',
+              bankAccountRef: '',
+              emergencyContact: ''
+            });
+          }
         }
       }
 
     } catch (err) {
       console.error("Error loading registry:", err);
-      if (err?.response?.status !== 404) {
+      if (isMountedRef.current && err?.response?.status !== 404) {
         setErrorMsg(extractErrorMessage(err));
       }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -154,6 +183,12 @@ export default function Nominee() {
   const handlePhoneChange = (e) => {
     const numericOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
     setFormData(prev => ({ ...prev, phone: numericOnly }));
+  };
+
+  const handleCloseModal = () => {
+    setIsModalOpen(false);
+    setEditingNominee(null);
+    setFormData({ name: '', relationship: '', email: '', phone: '', role: '' });
   };
 
   const handleOpenCreateModal = () => {
@@ -205,19 +240,19 @@ export default function Nominee() {
 
       if (editingNominee && editingNominee.id) {
         await api.nominee.update(editingNominee.id, payload);
-        setSuccessMsg('Nominee profile updated successfully.');
+        if (isMountedRef.current) setSuccessMsg('Nominee profile updated successfully.');
       } else {
         await api.nominee.save(payload);
-        setSuccessMsg('Nominee profile registered successfully.');
+        if (isMountedRef.current) setSuccessMsg('Nominee profile registered successfully.');
       }
 
-      setIsModalOpen(false);
+      if (isMountedRef.current) handleCloseModal();
       await fetchNomineeRegistry(true);
     } catch (err) {
       console.error("Failed to save nominee profile:", err);
-      setErrorMsg(extractErrorMessage(err));
+      if (isMountedRef.current) setErrorMsg(extractErrorMessage(err));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) setIsSubmitting(false);
     }
   };
 
@@ -226,61 +261,84 @@ export default function Nominee() {
     setSuccessMsg('');
     try {
       await api.nominee.delete(id);
-      setSuccessMsg('Nominee profile removed successfully.');
+      if (isMountedRef.current) setSuccessMsg('Nominee profile removed successfully.');
       await fetchNomineeRegistry(true);
     } catch (err) {
-      setErrorMsg(extractErrorMessage(err));
+      if (isMountedRef.current) setErrorMsg(extractErrorMessage(err));
     } finally {
-      setDeleteConfirmId(null);
+      if (isMountedRef.current) setDeleteConfirmId(null);
     }
   };
 
-  // 2. SAVE VAULT SETTINGS TO BACKEND DATABASE
+  // 2. SAVE VAULT SETTINGS WITH DUAL-CASE PAYLOAD SYNCHRONIZATION
   const handleSaveVault = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
+    setVaultErrorMsg('');
     setSuccessMsg('');
 
     const activePin = (vaultConfig.securityPin || '').trim();
+    const cleanBank = (vaultConfig.bankAccountRef || '').trim();
+    const cleanContact = (vaultConfig.emergencyContact || '').trim();
+    const cleanSop = (vaultConfig.sopNotes || '').trim();
 
     if (!activePin || activePin.length < 4) {
-      setErrorMsg("A Security PIN of at least 4 characters is required to arm the vault.");
+      setVaultErrorMsg("A Security PIN of at least 4 characters is required to arm the vault.");
+      return;
+    }
+
+    if (!cleanBank || cleanBank.length < 3) {
+      setVaultErrorMsg("Please provide valid Bank & Legal Credentials References (at least 3 characters).");
+      return;
+    }
+
+    if (!cleanContact || cleanContact.length < 3) {
+      setVaultErrorMsg("Please provide Key Emergency Contacts (at least 3 characters).");
+      return;
+    }
+
+    if (!cleanSop || cleanSop.length < 5) {
+      setVaultErrorMsg("Please provide step-by-step Handover SOP instructions (at least 5 characters).");
       return;
     }
 
     setIsSavingVault(true);
 
     try {
-      // Pass complete multi-format payload ensuring backend schema compatibility
+      // Send dual-case keys to guarantee compatibility with backend Pydantic schema
       const payload = {
         security_pin: activePin,
         securityPin: activePin,
         pin: activePin,
         access_protocol: 'Instant PIN Access',
         accessProtocol: 'Instant PIN Access',
-        sop_notes: vaultConfig.sopNotes,
-        sopNotes: vaultConfig.sopNotes,
-        bank_account_ref: vaultConfig.bankAccountRef,
-        bankAccountRef: vaultConfig.bankAccountRef,
-        emergency_contact: vaultConfig.emergencyContact,
-        emergencyContact: vaultConfig.emergencyContact,
+        sop_notes: cleanSop,
+        sopNotes: cleanSop,
+        bank_account_ref: cleanBank,
+        bankAccountRef: cleanBank,
+        emergency_contact: cleanContact,
+        emergencyContact: cleanContact,
         is_configured: true
       };
 
       if (api.nominee.saveVaultConfig) {
         await api.nominee.saveVaultConfig(payload);
-        setIsVaultConfigured(true);
-        setSuccessMsg('Emergency Vault Protocol armed and synced to database.');
+        if (isMountedRef.current) {
+          setIsVaultConfigured(true);
+          setSuccessMsg('Emergency Vault Protocol armed and synced to database.');
+        }
       } else {
         throw new Error("Vault API endpoint not configured in frontend.");
       }
       
-      setTimeout(() => setSuccessMsg(''), 4000);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setSuccessMsg('');
+      }, 4000);
     } catch (err) {
       console.error("Failed to save vault configuration to backend:", err);
-      setErrorMsg(extractErrorMessage(err));
+      if (isMountedRef.current) setVaultErrorMsg(extractErrorMessage(err));
     } finally {
-      setIsSavingVault(false);
+      if (isMountedRef.current) setIsSavingVault(false);
     }
   };
 
@@ -319,7 +377,7 @@ export default function Nominee() {
         </div>
       </div>
 
-      {/* NOTIFICATION BANNERS */}
+      {/* GLOBAL TOP ERROR BANNER */}
       {errorMsg && !isModalOpen && (
         <div className="p-4 bg-red-50 border border-red-100 text-red-600 text-xs font-semibold rounded-2xl flex items-center gap-3 mb-6 shadow-xs animate-in fade-in duration-150">
           <ShieldAlert size={18} className="shrink-0" />
@@ -447,7 +505,7 @@ export default function Nominee() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-5 mb-6">
               <div className="flex items-center gap-3">
                 <div className={`p-3 rounded-xl border ${
-                  !isVaultConfigured ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-teal-50 text-[#0a6c5f] border-teal-100/40'
+                  !isVaultConfigured ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-[#0a6c5f]/10 text-[#0a6c5f] border-teal-100/40'
                 }`}>
                   <Lock size={20} />
                 </div>
@@ -484,9 +542,17 @@ export default function Nominee() {
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider mb-1">Action Required: Secure Your Vault</h4>
                   <p className="text-xs font-medium opacity-90">
-                    Your emergency portal is currently locked with no PIN. You must create a custom Emergency Security PIN and save your settings below so your nominees can gain access during an event.
+                    Your emergency portal is currently unconfigured. Create a custom PIN and fill in your handover protocol settings below to arm the vault.
                   </p>
                 </div>
+              </div>
+            )}
+
+            {/* VAULT-LOCAL ERROR ALERT */}
+            {vaultErrorMsg && (
+              <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-600 text-xs font-semibold rounded-2xl flex items-center gap-3 shadow-xs animate-in fade-in duration-150">
+                <ShieldAlert size={18} className="shrink-0" />
+                <span>{vaultErrorMsg}</span>
               </div>
             )}
 
@@ -495,7 +561,7 @@ export default function Nominee() {
                 <div>
                   <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
-                      <Key size={12} className="text-[#0a6c5f]" /> Emergency Security PIN
+                      <Key size={12} className="text-[#0a6c5f]" /> Emergency Security PIN *
                     </span>
                     <button 
                       type="button" 
@@ -516,18 +582,25 @@ export default function Nominee() {
                     maxLength={10}
                     className="w-full px-4 py-3 bg-white border border-gray-200/80 rounded-xl text-xs font-mono font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/10 focus:border-[#0a6c5f] tracking-widest"
                   />
-                  <p className="text-[10px] text-gray-400 mt-1.5 font-medium">
-                    Nominees must enter this secret PIN to decrypt business records.
+                  <p className="text-[10px] text-gray-400 mt-1.5 font-medium flex justify-between">
+                    <span>Nominees must enter this secret PIN to decrypt business records.</span>
+                    <span className={vaultConfig.securityPin.length >= 4 ? "text-emerald-600 font-bold" : "text-amber-600"}>
+                      {vaultConfig.securityPin.length}/10 digits (Min 4)
+                    </span>
                   </p>
                 </div>
               </div>
 
               <div className="space-y-5">
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                    <Building2 size={12} className="text-[#0a6c5f]" /> Bank & Legal Credentials References
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Building2 size={12} className="text-[#0a6c5f]" /> Bank & Legal Credentials References *
+                    </span>
+                    <span className="text-[10px] text-gray-400 font-normal">Min 3 characters</span>
                   </label>
                   <input
+                    required
                     type="text"
                     value={vaultConfig.bankAccountRef}
                     onChange={(e) => setVaultConfig({ ...vaultConfig, bankAccountRef: e.target.value })}
@@ -537,10 +610,14 @@ export default function Nominee() {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                    <Phone size={12} className="text-[#0a6c5f]" /> Key Emergency Contacts (Lawyers, Accountants, Suppliers)
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Phone size={12} className="text-[#0a6c5f]" /> Key Emergency Contacts (Lawyers, Accountants, Suppliers) *
+                    </span>
+                    <span className="text-[10px] text-gray-400 font-normal">Min 3 characters</span>
                   </label>
                   <input
+                    required
                     type="text"
                     value={vaultConfig.emergencyContact}
                     onChange={(e) => setVaultConfig({ ...vaultConfig, emergencyContact: e.target.value })}
@@ -550,10 +627,16 @@ export default function Nominee() {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                    <FileText size={12} className="text-[#0a6c5f]" /> Handover SOP & Zero-Knowledge Directives
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <FileText size={12} className="text-[#0a6c5f]" /> Handover SOP & Zero-Knowledge Directives *
+                    </span>
+                    <span className={vaultConfig.sopNotes.trim().length >= 5 ? "text-emerald-600 font-bold text-[10px]" : "text-amber-600 text-[10px]"}>
+                      {vaultConfig.sopNotes.trim().length}/5 characters minimum
+                    </span>
                   </label>
                   <textarea
+                    required
                     rows="4"
                     value={vaultConfig.sopNotes}
                     onChange={(e) => setVaultConfig({ ...vaultConfig, sopNotes: e.target.value })}
@@ -563,11 +646,14 @@ export default function Nominee() {
                 </div>
               </div>
 
-              <div className="flex justify-end pt-2">
+              <div className="flex flex-col sm:flex-row justify-between items-center gap-3 pt-2">
+                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                  All 4 protocol fields required to arm vault
+                </span>
                 <button
                   type="submit"
                   disabled={isSavingVault}
-                  className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-6 py-3 rounded-xl shadow-md transition-all active:scale-98 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-6 py-3 rounded-xl shadow-md transition-all active:scale-98 flex items-center gap-2 cursor-pointer disabled:opacity-50 w-full sm:w-auto justify-center"
                 >
                   {isSavingVault ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
                   Save Vault Protocol Settings
@@ -596,7 +682,7 @@ export default function Nominee() {
                   {editingNominee ? 'Update Beneficiary Profile' : 'Register New Nominee'}
                 </h2>
               </div>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-full cursor-pointer">
+              <button onClick={handleCloseModal} className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-full cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -653,7 +739,7 @@ export default function Nominee() {
               </div>
 
               <div className="grid grid-cols-2 gap-4 pt-4 border-t border-gray-100">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer">Cancel</button>
+                <button type="button" onClick={handleCloseModal} className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer">Cancel</button>
                 <button type="submit" disabled={isSubmitting} className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-700/10 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50">
                   {isSubmitting ? <><Loader2 size={12} className="animate-spin" /> Saving...</> : editingNominee ? 'Update Profile' : 'Confirm Nominee'}
                 </button>

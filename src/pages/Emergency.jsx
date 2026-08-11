@@ -6,10 +6,29 @@ import {
   ShieldAlert, Lock, Unlock, Key, Mail, Building2, 
   FileText, Users, ShoppingBag, Package, CheckCircle2, 
   AlertTriangle, RefreshCw, ArrowRight, ShieldCheck, LogOut,
-  Printer, X, Eye, EyeOff, Search, ChevronRight, Shield, ArrowLeft, User
+  Printer, X, Eye, EyeOff, Search, ChevronRight, Shield, ArrowLeft, User,
+  Phone, Calendar
 } from 'lucide-react';
 
+const BaseNumber = (val) => {
+  if (val === null || val === undefined) return 0;
+  const num = Number(val);
+  return isNaN(num) ? 0 : num;
+};
+
 export default function Emergency() {
+  // Lifecycle & Safeguard Guard
+  const isMountedRef = useRef(true);
+  const inactivityTimerRef = useRef(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+    };
+  }, []);
+
   // Authentication & Form State
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [ownerEmail, setOwnerEmail] = useState('');
@@ -36,10 +55,8 @@ export default function Emergency() {
   const [activeDrawer, setActiveDrawer] = useState(null);
   const [searchFilter, setSearchFilter] = useState('');
 
-  // Auto-Relock Timer (15 Minutes Inactivity Safeguard)
-  const inactivityTimerRef = useRef(null);
-
   const handleRelockVault = useCallback(() => {
+    if (!isMountedRef.current) return;
     setIsUnlocked(false);
     setEnteredPin('');
     setEnteredEmail('');
@@ -81,18 +98,17 @@ export default function Emergency() {
         pin: enteredPin.trim()
       });
 
+      if (!isMountedRef.current) return;
+
       const data = response.data;
 
-      // STRICT VALIDATION: Accept either 'unlocked' or standard 'success'
       if (data.status !== 'unlocked' && data.status !== 'success' && !data.success && !data.vault_config && !data.vaultConfig) {
         console.error("Unexpected Backend Payload:", data);
         throw new Error("Vault decryption rejected by server.");
       }
 
-      // Extract Owner Name
       setOwnerName(data.owner_info?.name || data.owner_name || data.ownerName || ownerEmail);
 
-      // Extract Vault Directives
       const vConfig = data.vault_config || data.vaultConfig || {};
       setVaultConfig({
         sopNotes: vConfig.sopNotes || vConfig.sop_notes || vConfig.sop_directives || '',
@@ -100,7 +116,6 @@ export default function Emergency() {
         emergencyContact: vConfig.emergencyContact || vConfig.emergency_contact || vConfig.emergency_contacts || ''
       });
 
-      // Target "business_snapshot" based on payload
       const snapshot = data.business_snapshot || data.snapshot || {};
       
       setRawCustomers(Array.isArray(snapshot.customers) ? snapshot.customers : Array.isArray(data.customers) ? data.customers : []);
@@ -110,34 +125,32 @@ export default function Emergency() {
       setIsUnlocked(true);
     } catch (err) {
       console.error("Emergency Access Verification Error:", err);
-      
-      // Ensure vault remains locked on failure
-      setIsUnlocked(false);
+      if (isMountedRef.current) {
+        setIsUnlocked(false);
 
-      let detail = err.response?.data?.detail || err.message;
-      if (typeof detail !== 'string') {
-        detail = 'Authentication failed. Please verify owner email, nominee email, and security PIN.';
+        let detail = err.response?.data?.detail || err.message;
+        if (typeof detail !== 'string') {
+          detail = 'Authentication failed. Please verify owner email, nominee email, and security PIN.';
+        }
+        
+        detail = detail.replace(/handshake failed:?/gi, '').replace(/500 internal server error/gi, 'Server processing error').trim();
+        setAuthError(detail || 'Authentication failed. Invalid credentials.');
       }
-      
-      // Sanitize developer technical descriptions out of the UI
-      detail = detail.replace(/handshake failed:?/gi, '').replace(/500 internal server error/gi, 'Server processing error').trim();
-      setAuthError(detail || 'Authentication failed. Invalid credentials.');
     } finally {
-      setIsActivating(false);
+      if (isMountedRef.current) {
+        setIsActivating(false);
+      }
     }
   };
 
-  // Helper to dynamically resolve real customer name for orders
   const getOrderCustomerName = (order) => {
     if (!order) return 'Customer Profile';
     
-    // 1. Check direct properties on the order payload
     const directName = order.customer_name || order.customerName || order.client_name || order.clientName || order.customer?.name;
     if (directName && typeof directName === 'string' && directName.trim() && directName.trim().toLowerCase() !== 'client') {
       return directName.trim();
     }
 
-    // 2. Cross-reference customer_id against the rawCustomers array
     const targetId = order.customer_id || order.customerId;
     if (targetId && Array.isArray(rawCustomers) && rawCustomers.length > 0) {
       const matchedCustomer = rawCustomers.find(c => String(c.id) === String(targetId));
@@ -146,7 +159,6 @@ export default function Emergency() {
       }
     }
 
-    // 3. Fallback to customer email or clean fallback
     if (order.customer_email || order.email) {
       return order.customer_email || order.email;
     }
@@ -159,19 +171,22 @@ export default function Emergency() {
     if (activeDrawer === 'customers') {
       return rawCustomers.filter(c => 
         (c.name || '').toLowerCase().includes(term) || 
-        (c.email || '').toLowerCase().includes(term)
+        (c.email || '').toLowerCase().includes(term) ||
+        (c.phone || '').includes(term) ||
+        (c.status || '').toLowerCase().includes(term)
       );
     }
     if (activeDrawer === 'orders') {
       return rawOrders.filter(o => {
         const resolvedCustomer = getOrderCustomerName(o);
-        const searchTarget = `${resolvedCustomer} ${o.title || o.items || ''} ${o.id || ''}`.toLowerCase();
+        const searchTarget = `${resolvedCustomer} ${o.title || o.items || ''} ${o.id || ''} ${o.status || ''}`.toLowerCase();
         return searchTarget.includes(term);
       });
     }
     if (activeDrawer === 'inventory') {
       return rawInventory.filter(i => 
-        (i.name || i.item_name || '').toLowerCase().includes(term)
+        (i.name || i.item_name || '').toLowerCase().includes(term) ||
+        (i.category || '').toLowerCase().includes(term)
       );
     }
     return [];
@@ -245,7 +260,6 @@ export default function Emergency() {
               )}
 
               <form onSubmit={handleUnlockVault} className="space-y-4">
-                {/* 1. OWNER EMAIL */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
                     <User size={13} className="text-[#0a6c5f]" /> Business Owner Email
@@ -260,7 +274,6 @@ export default function Emergency() {
                   />
                 </div>
 
-                {/* 2. NOMINEE EMAIL */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
                     <Mail size={13} className="text-[#0a6c5f]" /> Your Nominee Email
@@ -275,7 +288,6 @@ export default function Emergency() {
                   />
                 </div>
 
-                {/* 3. VAULT PIN */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
@@ -482,28 +494,28 @@ export default function Emergency() {
           </div>
         )}
 
-        {/* MODAL DRAWER FOR DIRECTORY ITEMS */}
+        {/* 3. MODAL DRAWER FOR DIRECTORY STREAM (STREAMLINED & HIGH-CLARITY) */}
         {activeDrawer && (
           <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 print:hidden">
-            <div className="bg-white border border-gray-200/80 w-full max-w-3xl rounded-[2.2rem] shadow-2xl p-4 sm:p-8 max-h-[90vh] overflow-y-auto flex flex-col relative animate-in zoom-in-95 duration-200">
+            <div className="bg-white border border-gray-200/80 w-full max-w-3xl rounded-[2.2rem] shadow-2xl p-6 sm:p-8 max-h-[90vh] overflow-y-auto flex flex-col relative animate-in zoom-in-95 duration-200">
               
               <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-teal-50 text-[#0a6c5f] rounded-xl">
-                    {activeDrawer === 'customers' && <Users size={20} />}
-                    {activeDrawer === 'orders' && <ShoppingBag size={20} />}
-                    {activeDrawer === 'inventory' && <Package size={20} />}
+                  <div className="p-2.5 bg-teal-50 text-[#0a6c5f] rounded-xl border border-teal-100/60">
+                    {activeDrawer === 'customers' && <Users size={22} />}
+                    {activeDrawer === 'orders' && <ShoppingBag size={22} />}
+                    {activeDrawer === 'inventory' && <Package size={22} />}
                   </div>
                   <div>
                     <h2 className="text-xl font-bold font-serif text-gray-900 capitalize">
                       {activeDrawer} Directory Stream
                     </h2>
-                    <p className="text-xs text-gray-400">Decrypted records for owner {ownerEmail}</p>
+                    <p className="text-xs text-gray-400 font-medium">Decrypted live operational records for successor audit</p>
                   </div>
                 </div>
                 <button 
                   onClick={() => setActiveDrawer(null)}
-                  className="text-gray-400 hover:text-gray-600 p-2 hover:bg-gray-100 rounded-full cursor-pointer focus:outline-none"
+                  className="text-gray-400 hover:text-gray-600 p-2 hover:bg-gray-100 rounded-full cursor-pointer focus:outline-none transition-colors"
                 >
                   <X size={18} />
                 </button>
@@ -514,68 +526,154 @@ export default function Emergency() {
                 <Search size={14} className="absolute left-3.5 top-3.5 text-gray-400" />
                 <input
                   type="text"
-                  placeholder={`Search ${activeDrawer}...`}
+                  placeholder={`Filter ${activeDrawer} records by name, status, or details...`}
                   value={searchFilter}
                   onChange={(e) => setSearchFilter(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 font-medium text-gray-900"
+                  className="w-full pl-10 pr-4 py-2.5 bg-gray-50/80 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#0a6c5f]/20 font-medium text-gray-900 transition-all"
                 />
               </div>
 
               {/* Drawer Content Stream */}
-              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
                 {filteredDrawerData().length === 0 ? (
-                  <div className="text-center py-12 text-gray-400 text-xs font-medium">
-                    No records found for this business owner.
+                  <div className="text-center py-12 text-gray-400 text-xs font-medium bg-gray-50/50 rounded-2xl border border-dashed border-gray-200">
+                    No matching operational records found.
                   </div>
                 ) : (
-                  filteredDrawerData().map((item, idx) => (
-                    <div key={item.id || idx} className="p-4 bg-gray-50/80 border border-gray-200/70 rounded-xl text-xs space-y-1">
-                      {activeDrawer === 'customers' && (
-                        <div className="flex justify-between items-center">
-                          <div>
-                            <strong className="text-gray-900 font-bold block">{item.name || 'Unnamed Customer'}</strong>
-                            <span className="text-gray-500 font-mono">{item.email || 'No email registered'}</span>
-                          </div>
-                          <span className="font-mono font-bold text-gray-700 bg-white px-2.5 py-1 rounded border border-gray-200">
-                            {item.phone || 'No Contact'}
-                          </span>
-                        </div>
-                      )}
+                  filteredDrawerData().map((item, idx) => {
+                    
+                    // A. STREAMLINED CUSTOMER RECORD (No bulky Call button)
+                    if (activeDrawer === 'customers') {
+                      const st = (item.status || 'Active Operational').toLowerCase();
+                      const isPending = st.includes('pending');
+                      const isSuspended = st.includes('suspended') || st.includes('hold');
+                      const cleanPhone = (item.phone || '').replace(/\D/g, '').slice(0, 10);
 
-                      {activeDrawer === 'orders' && (
-                        <div className="flex justify-between items-center">
-                          <div>
-                            <strong className="text-gray-900 font-bold block">
-                              Order #{item.id || idx + 1} - {getOrderCustomerName(item)}
-                            </strong>
-                            <span className="text-gray-500">{item.title || item.items || 'Standard Pipeline Order'}</span>
+                      return (
+                        <div key={item.id || `cust-${idx}`} className="p-4 bg-gray-50/70 hover:bg-white border border-gray-200/80 hover:border-teal-300 rounded-2xl text-xs transition-all shadow-3xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <strong className="text-gray-900 font-bold text-sm">{item.name || 'Unnamed Customer'}</strong>
+                              <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                                isSuspended ? 'bg-red-50 text-red-600 border-red-100' :
+                                isPending ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                                'bg-emerald-50 text-emerald-700 border-emerald-100'
+                              }`}>
+                                {item.status || 'Active Operational'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 text-gray-500 font-medium">
+                              <Mail size={11} className="text-gray-400" />
+                              <span>{item.email || 'No email registered'}</span>
+                            </div>
                           </div>
-                          <span className="font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-100">
-                            ₹{item.total_amount || item.amount || 0}
-                          </span>
-                        </div>
-                      )}
 
-                      {activeDrawer === 'inventory' && (
-                        <div className="flex justify-between items-center">
-                          <div>
-                            <strong className="text-gray-900 font-bold block">{item.name || item.item_name || 'Inventory Item'}</strong>
-                            <span className="text-gray-500 font-medium">Stock Reserve</span>
+                          <div className="shrink-0">
+                            <span className="font-mono font-bold text-gray-800 bg-white px-3 py-1.5 rounded-xl border border-gray-200/80 flex items-center gap-1.5 shadow-2xs">
+                              <Phone size={11} className="text-[#0a6c5f]" />
+                              {cleanPhone.length === 10 ? `+91 ${cleanPhone}` : item.phone || 'No Contact'}
+                            </span>
                           </div>
-                          <span className="font-mono font-bold text-gray-900 bg-white px-2.5 py-1 rounded border border-gray-200">
-                            {item.quantity || item.stock || 0} Units
-                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))
+                      );
+                    }
+
+                    // B. STREAMLINED ORDER RECORD
+                    if (activeDrawer === 'orders') {
+                      const st = (item.status || 'Pending Fulfillment').toLowerCase();
+                      const isCompleted = st.includes('clear') || st.includes('complet') || st.includes('deliver');
+                      const isCancelled = st.includes('cancel') || st.includes('fail');
+                      const amt = BaseNumber(item.total_amount || item.amount);
+                      const customerName = getOrderCustomerName(item);
+                      const rawDate = item.delivery_date || item.created_at;
+                      const formattedDate = rawDate ? new Date(rawDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Logged Record';
+
+                      return (
+                        <div key={item.id || `ord-${idx}`} className="p-4 bg-gray-50/70 hover:bg-white border border-gray-200/80 hover:border-emerald-300 rounded-2xl text-xs transition-all shadow-3xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <strong className="text-gray-900 font-bold text-sm">Order #{item.id || idx + 1}</strong>
+                              <span className="text-gray-400 font-semibold">•</span>
+                              <span className="text-gray-800 font-bold">{customerName}</span>
+                              <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                                isCancelled ? 'bg-red-50 text-red-600 border-red-100' :
+                                isCompleted ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+                                'bg-blue-50 text-blue-700 border-blue-100'
+                              }`}>
+                                {item.status || 'Pending Fulfillment'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-3 text-gray-500 font-medium">
+                              <span>{item.title || item.items || 'Standard Order Package'}</span>
+                              <span className="flex items-center gap-1 text-[10px] font-mono text-gray-400">
+                                <Calendar size={10} /> {formattedDate}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className="text-base font-bold font-serif text-gray-900 block">
+                              ₹{amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </span>
+                            <span className="text-[9px] font-bold text-gray-400 uppercase">Settlement Value</span>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // C. STREAMLINED INVENTORY RECORD (No internal threshold clutter)
+                    if (activeDrawer === 'inventory') {
+                      const qty = BaseNumber(item.quantity ?? item.stock);
+                      const minStock = BaseNumber(item.minimum_stock) || 3;
+                      const unitPrice = BaseNumber(item.unit_price || item.price);
+                      const totalAssetVal = qty * unitPrice;
+
+                      const isDepleted = qty === 0;
+                      const isLowStock = qty > 0 && qty <= minStock;
+
+                      return (
+                        <div key={item.id || `inv-${idx}`} className="p-4 bg-gray-50/70 hover:bg-white border border-gray-200/80 hover:border-amber-300 rounded-2xl text-xs transition-all shadow-3xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <strong className="text-gray-900 font-bold text-sm">{item.name || item.item_name || 'Inventory SKU'}</strong>
+                              <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                                isDepleted ? 'bg-red-50 text-red-600 border-red-100' :
+                                isLowStock ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                                'bg-emerald-50 text-emerald-700 border-emerald-100'
+                              }`}>
+                                {isDepleted ? 'Depleted (0 Units)' : isLowStock ? 'Low Stock Warning' : 'Optimal Reserve'}
+                              </span>
+                            </div>
+                            {unitPrice > 0 && (
+                              <div className="text-gray-500 font-medium text-[11px]">
+                                Unit Rate: <strong className="font-mono text-gray-800">₹{unitPrice.toLocaleString('en-IN')}</strong>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className="text-sm font-bold font-mono text-gray-900 block">
+                              {qty} Units Available
+                            </span>
+                            {totalAssetVal > 0 && (
+                              <span className="text-[10px] font-bold text-[#0a6c5f] block">
+                                Total Val: ₹{totalAssetVal.toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return null;
+                  })
                 )}
               </div>
 
               <div className="mt-4 pt-3 border-t border-gray-100 flex justify-end">
                 <button
                   onClick={() => setActiveDrawer(null)}
-                  className="px-5 py-2.5 bg-gray-900 text-white text-xs font-bold uppercase rounded-xl cursor-pointer hover:bg-gray-800 transition-all"
+                  className="px-5 py-2.5 bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md"
                 >
                   Close Directory
                 </button>
@@ -587,7 +685,7 @@ export default function Emergency() {
 
       </main>
 
-      {/* 3. FOOTER */}
+      {/* 4. FOOTER */}
       <footer className="py-6 text-center text-[11px] font-medium text-gray-400 shrink-0 print:hidden">
         Virasat Enterprise Continuity Suite • Nominee Emergency Handover Portal
       </footer>

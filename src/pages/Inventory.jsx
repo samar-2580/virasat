@@ -1,5 +1,5 @@
 // src/pages/Inventory.jsx
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../services/api';
 import { 
   Package, IndianRupee, Layers, AlertTriangle, 
@@ -15,6 +15,22 @@ const Inventory = () => {
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Refs for race-condition-free debouncing & state tracking
+  const debounceTimersRef = useRef({});
+  const inventoryListRef = useRef(inventoryList);
+
+  useEffect(() => {
+    inventoryListRef.current = inventoryList;
+  }, [inventoryList]);
+
+  // Clear any active debounce timers if component unmounts (ESLint compliant)
+  useEffect(() => {
+    const timers = debounceTimersRef.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
 
   const [formData, setFormData] = useState({
     itemName: '',
@@ -70,11 +86,14 @@ const Inventory = () => {
   // Open modal in Edit mode pre-filled with selected item
   const handleOpenEditModal = (item) => {
     setEditingItem(item);
+    const existingName = item.item_name || item.name || '';
+    const existingSku = item.supplier || item.sku || '';
+    
     setFormData({
-      itemName: item.item_name || '',
-      skuCode: item.supplier === 'N/A' ? '' : item.supplier || '',
+      itemName: existingName,
+      skuCode: existingSku === 'N/A' ? '' : existingSku,
       quantity: (item.quantity ?? 0).toString(),
-      pricePerUnit: (item.unit_price ?? 0).toString()
+      pricePerUnit: (item.unit_price ?? item.price ?? 0).toString()
     });
     setErrorMsg('');
     setIsModalOpen(true);
@@ -113,7 +132,7 @@ const Inventory = () => {
         item_name: trimmedName,
         quantity: parsedQty,
         unit_price: parsedPrice,
-        minimum_stock: 5,
+        minimum_stock: editingItem?.minimum_stock ?? 5,
         supplier: trimmedSku || "N/A"
       };
 
@@ -138,37 +157,58 @@ const Inventory = () => {
     }
   };
 
-  // Inline Quick Quantity Adjustment (+ / - stock availability, persisted to DB)
-  const handleQuickQtyChange = async (item, delta) => {
+  // Debounced Inline Quick Quantity Adjustment (+ / - stock availability)
+  const handleQuickQtyChange = (item, delta) => {
     setErrorMsg('');
-    const currentQty = Number(item.quantity) || 0;
-    const newQty = Math.max(0, currentQty + delta);
-    if (newQty === currentQty) return;
+    const itemId = item.id;
+    if (!itemId) return;
 
-    // Optimistic UI update
-    setInventoryList(prev =>
-      prev.map(i => i.id === item.id ? { ...i, quantity: newQty } : i)
-    );
+    // 1. Instant Optimistic UI Update (No Lag)
+    setInventoryList(prev => {
+      const updated = prev.map(i => {
+        if (i.id === itemId) {
+          const currentQty = Number(i.quantity) || 0;
+          const newQty = Math.max(0, currentQty + delta);
+          return { ...i, quantity: newQty };
+        }
+        return i;
+      });
+      inventoryListRef.current = updated;
+      return updated;
+    });
 
-    try {
-      const updatedPayload = {
-        item_name: item.item_name,
-        quantity: newQty,
-        unit_price: Number(item.unit_price) || 0,
-        minimum_stock: item.minimum_stock ?? 5,
-        supplier: item.supplier || "N/A"
-      };
-      await api.inventory.update(item.id, updatedPayload);
-    } catch (err) {
-      console.error("Failed to update inventory quantity in database:", err);
-      setErrorMsg('Failed to update quantity on server. Reverting...');
-      await fetchInventoryWorkspace();
+    // 2. Clear any pending debounced timeout for this specific item
+    if (debounceTimersRef.current[itemId]) {
+      clearTimeout(debounceTimersRef.current[itemId]);
     }
+
+    // 3. Schedule API update 400ms after the last click
+    debounceTimersRef.current[itemId] = setTimeout(async () => {
+      const latestItem = inventoryListRef.current.find(i => i.id === itemId);
+      if (!latestItem) return;
+
+      try {
+        const updatedPayload = {
+          item_name: latestItem.item_name || latestItem.name || "Asset",
+          quantity: Number(latestItem.quantity) || 0,
+          unit_price: Number(latestItem.unit_price) || Number(latestItem.price) || 0,
+          minimum_stock: latestItem.minimum_stock ?? 5,
+          supplier: latestItem.supplier || latestItem.sku || "N/A"
+        };
+        await api.inventory.update(itemId, updatedPayload);
+      } catch (err) {
+        console.error("Failed to update inventory quantity in database:", err);
+        setErrorMsg('Failed to update quantity on server. Synchronizing...');
+        await fetchInventoryWorkspace();
+      } finally {
+        delete debounceTimersRef.current[itemId];
+      }
+    }, 400);
   };
 
   // Delete Stock Item (Persisted to Database)
   const handleDeleteItem = async (itemId) => {
-    setErrorMsg(''); // Clear prior error state
+    setErrorMsg('');
     try {
       await api.inventory.delete(itemId);
       setInventoryList(prev => prev.filter(i => i.id !== itemId));
@@ -185,7 +225,7 @@ const Inventory = () => {
   };
 
   // Live Analytical Aggregations
-  const totalValuation = inventoryList.reduce((sum, item) => sum + ((Number(item.quantity) || 0) * (Number(item.unit_price) || 0)), 0);
+  const totalValuation = inventoryList.reduce((sum, item) => sum + ((Number(item.quantity) || 0) * (Number(item.unit_price || item.price) || 0)), 0);
   const totalUniqueSkus = inventoryList.length;
   const outOfStockCount = inventoryList.filter(item => (Number(item.quantity) || 0) === 0).length;
 
@@ -329,7 +369,9 @@ const Inventory = () => {
                     inventoryList.map((item, index) => {
                       const qty = Number(item.quantity) || 0;
                       const isOutOfStock = qty === 0;
-                      const displayName = item.item_name && item.item_name.trim() ? item.item_name.trim() : 'Unnamed Asset';
+                      const rawName = item.item_name || item.name;
+                      const displayName = rawName && rawName.trim() ? rawName.trim() : 'Unnamed Asset';
+                      const supplierSku = item.supplier || item.sku;
 
                       return (
                         <tr key={item.id || index} className="hover:bg-gray-50/40 transition-colors group">
@@ -352,7 +394,7 @@ const Inventory = () => {
                                   onClick={() => handleQuickQtyChange(item, -1)}
                                   disabled={qty <= 0}
                                   title="Deplete Stock (-1)"
-                                  className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 disabled:opacity-30 disabled:hover:bg-transparent transition-all"
+                                  className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 disabled:opacity-30 disabled:hover:bg-transparent transition-all cursor-pointer"
                                 >
                                   <Minus size={11} />
                                 </button>
@@ -362,7 +404,7 @@ const Inventory = () => {
                                 <button
                                   onClick={() => handleQuickQtyChange(item, 1)}
                                   title="Increment Stock (+1)"
-                                  className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 transition-all"
+                                  className="w-5 h-5 flex items-center justify-center rounded-md hover:bg-white text-gray-500 hover:text-gray-800 transition-all cursor-pointer"
                                 >
                                   <Plus size={11} />
                                 </button>
@@ -381,14 +423,14 @@ const Inventory = () => {
                           </td>
 
                           <td className="px-6 py-4.5 text-sm font-semibold text-gray-900 font-mono">
-                            {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(item.unit_price) || 0)}
+                            {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(item.unit_price || item.price) || 0)}
                           </td>
 
                           <td className="px-6 py-4.5 text-sm text-gray-400 font-medium font-mono truncate max-w-[140px] sm:max-w-none">
-                            {!item.supplier || item.supplier === "N/A" || !item.supplier.trim() ? (
+                            {!supplierSku || supplierSku === "N/A" || !supplierSku.trim() ? (
                               <span className="text-gray-300 italic">Unassigned</span>
                             ) : (
-                              item.supplier
+                              supplierSku
                             )}
                           </td>
 

@@ -1,5 +1,5 @@
 // src/routes/AppRouter.jsx
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import DashboardLayout from '../layouts/DashboardLayout';
 import Landing from '../pages/Landing';
 import Login from '../pages/Login';
@@ -11,7 +11,6 @@ import AIMemory from '../pages/AIMemory';
 import BusinessHealth from '../pages/BusinessHealth';
 import Emergency from '../pages/Emergency';
 import Nominee from '../pages/Nominee';
-import Settings from '../pages/Settings';
 
 export default function AppRouter() {
   return (
@@ -31,7 +30,7 @@ export default function AppRouter() {
           <Route path="/ai-memory" element={<AIMemory />} />
           <Route path="/business-health" element={<BusinessHealth />} />
           <Route path="/nominee" element={<Nominee />} />
-          <Route path="/settings" element={<Settings />} />
+          <Route path="/settings" element={<Navigate to="/dashboard" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

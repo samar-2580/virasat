@@ -107,9 +107,9 @@ export default function Orders() {
       const payload = {
         customer_id: Number(rawCustomerId),
         amount: parsedAmount,
-        payment_status: 'Pending',
+        payment_status: editingOrder?.payment_status || 'Pending',
         status: formData.status,
-        delivery_date: new Date().toISOString().split('T')[0]
+        delivery_date: editingOrder?.delivery_date || new Date().toISOString().split('T')[0]
       };
 
       if (editingOrder) {
@@ -137,6 +137,7 @@ export default function Orders() {
   const handleStatusChange = async (orderId, newStatus) => {
     const targetOrder = orders.find(o => o.id === orderId);
     if (!targetOrder) return;
+    const previousStatus = targetOrder.status;
 
     // Optimistic UI update
     setOrders(prev =>
@@ -144,27 +145,41 @@ export default function Orders() {
     );
 
     try {
+      // Clean payload sending ONLY explicit schema fields
       const updatedPayload = {
-        ...targetOrder,
-        status: newStatus
+        customer_id: Number(targetOrder.customer_id),
+        amount: Number(targetOrder.amount) || 0,
+        status: newStatus,
+        payment_status: targetOrder.payment_status || 'Pending',
+        delivery_date: targetOrder.delivery_date || new Date().toISOString().split('T')[0]
       };
       await api.orders.update(orderId, updatedPayload);
     } catch (err) {
       console.error("Failed to update order status in backend:", err);
       setErrorMsg('Failed to update order status on server. Reverting...');
-      await fetchOrderWorkspace(); // Revert back to DB state on failure
+      
+      // Revert state if backend request fails
+      setOrders(prev =>
+        prev.map(o => o.id === orderId ? { ...o, status: previousStatus } : o)
+      );
     }
   };
 
   // Delete Order Stream Entry (Persisted to Database)
   const handleDeleteOrder = async (orderId) => {
+    setErrorMsg('');
     try {
       await api.orders.delete(orderId);
       setOrders(prev => prev.filter(o => o.id !== orderId));
-      setDeleteConfirmId(null);
     } catch (err) {
       console.error("API delete failed:", err);
-      setErrorMsg('Failed to delete order entry from database.');
+      setErrorMsg(
+        err.response?.data?.detail || 
+        err.response?.data?.message || 
+        'Failed to delete order entry from database.'
+      );
+    } finally {
+      setDeleteConfirmId(null);
     }
   };
 
@@ -205,7 +220,7 @@ export default function Orders() {
 
         <button 
           onClick={handleOpenCreateModal}
-          className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center justify-center gap-2 self-start sm:self-auto"
+          className="bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold tracking-wider uppercase px-5 py-3 rounded-xl shadow-lg shadow-teal-700/10 transition-all active:scale-98 flex items-center justify-center gap-2 self-start sm:self-auto cursor-pointer"
         >
           <Plus size={14} /> Create Order
         </button>
@@ -219,7 +234,7 @@ export default function Orders() {
       )}
 
       {loadingInitial ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 py-20">
           <Loader2 size={32} className="text-gray-300 animate-spin" />
           <span className="text-xs font-bold uppercase tracking-widest text-gray-400">Loading Clearances...</span>
         </div>
@@ -321,13 +336,13 @@ export default function Orders() {
                       return (
                         <tr key={order?.id || idx} className="hover:bg-gray-50/40 transition-colors">
                           <td className="p-5 text-xs font-mono font-bold text-gray-500">
-                            #{order?.id?.toString().slice(-8).toUpperCase() || `TRX-${idx}`}
+                            #{order?.id ? order.id.toString().padStart(4, '0') : `TRX-${idx + 1}`}
                           </td>
                           <td className={`p-5 text-sm font-semibold truncate max-w-[140px] sm:max-w-none ${clientName === 'Unnamed Stakeholder' ? 'text-gray-400 italic' : 'text-gray-900'}`}>
                             {clientName}
                           </td>
                           <td className="p-5 text-sm font-bold font-serif text-gray-900">
-                            ₹{(order?.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            ₹{(Number(order?.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
                           
                           {/* Pipeline Status Select Dropdown */}
@@ -363,13 +378,13 @@ export default function Orders() {
                                 <span className="text-[10px] font-bold text-red-600 uppercase">Confirm?</span>
                                 <button
                                   onClick={() => handleDeleteOrder(order.id)}
-                                  className="px-2 py-1 bg-red-600 text-white rounded-md text-[10px] font-bold uppercase hover:bg-red-700 transition-all shadow-2xs"
+                                  className="px-2 py-1 bg-red-600 text-white rounded-md text-[10px] font-bold uppercase hover:bg-red-700 transition-all shadow-2xs cursor-pointer"
                                 >
                                   Yes
                                 </button>
                                 <button
                                   onClick={() => setDeleteConfirmId(null)}
-                                  className="px-2 py-1 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase hover:bg-gray-200 transition-all"
+                                  className="px-2 py-1 bg-gray-100 text-gray-600 rounded-md text-[10px] font-bold uppercase hover:bg-gray-200 transition-all cursor-pointer"
                                 >
                                   No
                                 </button>
@@ -379,14 +394,14 @@ export default function Orders() {
                                 <button
                                   onClick={() => handleOpenEditModal(order)}
                                   title="Edit Order Stream"
-                                  className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all"
+                                  className="p-1.5 text-gray-400 hover:text-[#0a6c5f] hover:bg-teal-50 rounded-lg transition-all cursor-pointer"
                                 >
                                   <Edit2 size={14} />
                                 </button>
                                 <button
                                   onClick={() => setDeleteConfirmId(order.id)}
                                   title="Delete Order Entry"
-                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
                                 >
                                   <Trash2 size={14} />
                                 </button>
@@ -424,7 +439,7 @@ export default function Orders() {
                   setErrorMsg('');
                   setIsModalOpen(false);
                 }}
-                className="text-gray-400 hover:text-gray-600 transition-colors"
+                className="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -450,7 +465,7 @@ export default function Orders() {
                     setIsModalOpen(false);
                     navigate('/customers');
                   }}
-                  className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold uppercase tracking-wider py-3.5 rounded-xl transition-all shadow-md"
+                  className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white text-xs font-bold uppercase tracking-wider py-3.5 rounded-xl transition-all shadow-md cursor-pointer"
                 >
                   Go to Customers Page
                 </button>
@@ -516,14 +531,14 @@ export default function Orders() {
                       setErrorMsg('');
                       setIsModalOpen(false);
                     }}
-                    className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all"
+                    className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-700/10 flex items-center justify-center gap-2"
+                    className="w-full bg-[#0a6c5f] hover:bg-[#075349] text-white py-3 rounded-xl text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-teal-700/10 flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {isSubmitting ? (
                       <><Loader2 size={12} className="animate-spin" /> Verifying...</>

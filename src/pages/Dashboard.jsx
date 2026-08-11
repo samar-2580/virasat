@@ -1,24 +1,41 @@
 // src/pages/Dashboard.jsx
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { 
   IndianRupee, ShoppingCart, Users, Package, 
   TrendingUp, ShieldCheck, AlertTriangle, Clock, 
   Activity, ArrowUpRight, CheckCircle2, Loader2, BrainCircuit,
-  Plus, ChevronRight
+  Plus, ChevronRight, Lock
 } from 'lucide-react';
 
 const BaseNumber = (val) => {
-  if (!val) return 0;
+  if (val === null || val === undefined) return 0;
   const num = Number(val);
   return isNaN(num) ? 0 : num;
+};
+
+// Fail-safe array extractor supporting all API wrapper variations
+const extractArray = (res) => {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.data?.data)) return res.data.data;
+  return [];
 };
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const [dashboardData, setDashboardData] = useState({
     totalGrossRevenue: 0,
@@ -29,28 +46,36 @@ export default function Dashboard() {
     urgentAlerts: [],
     pendingOrders: [],
     nomineeStatus: 'No Nominee Registered',
-    vaultEncrypted: true
+    isVaultArmed: false
   });
 
   const fetchDashboardState = useCallback(async () => {
     try {
-      setLoading(true);
-      setErrorMsg('');
+      if (isMountedRef.current) {
+        setLoading(true);
+        setErrorMsg('');
+      }
 
-      // Concurrent cross-service stream resolution
-      const [customersRes, ordersRes, inventoryRes, nomineeRes] = await Promise.all([
-        api.customers.getAll().catch(() => ({ data: [] })),
-        api.orders.getAll().catch(() => ({ data: [] })),
-        api.inventory.getAll().catch(() => ({ data: [] })),
-        api.nominee.get().catch(() => ({ data: null }))
+      // Concurrent cross-service stream resolution directly from PostgreSQL APIs
+      const [customersRes, ordersRes, inventoryRes, nomineeRes, vaultConfigRes] = await Promise.all([
+        api.customers.getAll().catch(() => []),
+        api.orders.getAll().catch(() => []),
+        api.inventory.getAll().catch(() => []),
+        api.nominee.get().catch(() => null),
+        api.nominee.getVaultConfig ? api.nominee.getVaultConfig().catch(() => null) : Promise.resolve(null)
       ]);
 
-      const rawCustomers = Array.isArray(customersRes.data) ? customersRes.data : [];
-      const rawOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
-      const rawInventory = Array.isArray(inventoryRes.data) ? inventoryRes.data : [];
+      if (!isMountedRef.current) return;
+
+      const filteredCustomers = extractArray(customersRes);
+      const filteredOrders = extractArray(ordersRes);
+      const filteredInventory = extractArray(inventoryRes);
+
+      // --- RESOLVE NOMINEE STATUS ---
       let resolvedNomineeName = 'No Nominee Registered';
-      if (nomineeRes?.data) {
-        const targetNominee = Array.isArray(nomineeRes.data) ? nomineeRes.data[0] : nomineeRes.data;
+      if (nomineeRes) {
+        const rawNomineeData = nomineeRes?.data || nomineeRes;
+        const targetNominee = Array.isArray(rawNomineeData) ? rawNomineeData[0] : rawNomineeData;
         if (typeof targetNominee === 'string' && targetNominee.trim()) {
           resolvedNomineeName = targetNominee.trim();
         } else if (targetNominee && typeof targetNominee === 'object') {
@@ -61,30 +86,19 @@ export default function Dashboard() {
         }
       }
 
-      // --- MERGE LOCAL STORAGE OVERRIDES FOR TRUE DATA ACCURACY ---
-      
-      // 1. Process Customers
-      const custDeleted = JSON.parse(localStorage.getItem('customer_deleted_ids') || '[]');
-      const custUpdates = JSON.parse(localStorage.getItem('customer_local_updates') || '{}');
-      const filteredCustomers = rawCustomers
-        .filter(c => !custDeleted.includes(c.id))
-        .map(c => ({ ...c, ...(custUpdates[c.id] || {}) }));
+      // --- RESOLVE VAULT ARMING STATUS ---
+      let isVaultArmedCalc = false;
+      if (vaultConfigRes) {
+        const vData = vaultConfigRes?.data || vaultConfigRes || {};
+        const cfg = vData.vault_config || vData.vaultConfig || vData.config || vData;
+        const rawPin = (cfg.security_pin ?? cfg.securityPin ?? cfg.pin ?? vData.security_pin ?? vData.securityPin ?? vData.pin ?? '').toString().trim();
+        const isExplicitlyConfigured = vData.is_configured === true || cfg.is_configured === true || vData.has_pin === true || cfg.has_pin === true;
+        const isExplicitlyUnconfigured = vData.is_configured === false || cfg.is_configured === false || vData.has_pin === false || cfg.has_pin === false;
 
-      // 2. Process Orders
-      const ordDeleted = JSON.parse(localStorage.getItem('order_deleted_ids') || '[]');
-      const ordUpdates = JSON.parse(localStorage.getItem('order_local_updates') || '{}');
-      const filteredOrders = rawOrders
-        .filter(o => !ordDeleted.includes(o.id))
-        .map(o => ({ ...o, ...(ordUpdates[o.id] || {}) }));
+        isVaultArmedCalc = isExplicitlyConfigured || (!isExplicitlyUnconfigured && Boolean(rawPin && rawPin.length >= 4));
+      }
 
-      // 3. Process Inventory
-      const invDeleted = JSON.parse(localStorage.getItem('inventory_deleted_ids') || '[]');
-      const invUpdates = JSON.parse(localStorage.getItem('inventory_local_updates') || '{}');
-      const filteredInventory = rawInventory
-        .filter(i => !invDeleted.includes(i.id))
-        .map(i => ({ ...i, ...(invUpdates[i.id] || {}) }));
-
-      // Calculate Core Aggregates
+      // --- CALCULATE CORE AGGREGATES ---
       const revenueCalc = filteredOrders.reduce((acc, order) => acc + BaseNumber(order?.amount), 0);
       const ordersCount = filteredOrders.length;
       const clientsCount = filteredCustomers.length;
@@ -112,7 +126,7 @@ export default function Dashboard() {
         });
       }
 
-      // Map filtered orders onto month buckets
+      // Map filtered orders onto chronological month buckets
       filteredOrders.forEach(order => {
         if (!order) return;
         const targetDateString = order.delivery_date || order.created_at;
@@ -136,8 +150,8 @@ export default function Dashboard() {
         }
       });
 
-      // Filter Critical Low Stock Alerts (Stock <= 3 or <= minimum_stock)
-      const criticalAlerts = filteredInventory.filter(item => item && (BaseNumber(item.quantity) <= (item.minimum_stock || 3)));
+      // Filter Critical Low Stock Alerts (Stock <= minimum_stock or <= 3)
+      const criticalAlerts = filteredInventory.filter(item => item && (BaseNumber(item.quantity) <= (BaseNumber(item.minimum_stock) || 3)));
       
       // Filter Pending Orders
       const activePending = filteredOrders.filter(order => {
@@ -145,23 +159,29 @@ export default function Dashboard() {
         return st.includes('pending') || st.includes('process') || st.includes('audit') || st.includes('ship');
       });
 
-      setDashboardData({
-        totalGrossRevenue: revenueCalc,
-        totalOrders: ordersCount,
-        activeClients: clientsCount,
-        secureAssetsSku: assetsCount,
-        chartData: chronologicalTimeline.map(c => ({ label: c.label, value: c.value })),
-        urgentAlerts: criticalAlerts,
-        pendingOrders: activePending,
-        nomineeStatus: resolvedNomineeName,
-        vaultEncrypted: true
-      });
+      if (isMountedRef.current) {
+        setDashboardData({
+          totalGrossRevenue: revenueCalc,
+          totalOrders: ordersCount,
+          activeClients: clientsCount,
+          secureAssetsSku: assetsCount,
+          chartData: chronologicalTimeline.map(c => ({ label: c.label, value: c.value })),
+          urgentAlerts: criticalAlerts,
+          pendingOrders: activePending,
+          nomineeStatus: resolvedNomineeName,
+          isVaultArmed: isVaultArmedCalc
+        });
+      }
 
     } catch (err) {
       console.error("Dashboard metric matrix compilation failed:", err);
-      setErrorMsg('Failed to sync live executive runtime parameters.');
+      if (isMountedRef.current) {
+        setErrorMsg('Failed to sync live executive runtime parameters.');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -174,7 +194,7 @@ export default function Dashboard() {
 
   // Chart Y-Axis Scale calculation
   const chartValuesArray = dashboardData.chartData.map(d => d.value);
-  const maxChartVal = Math.max(...chartValuesArray, 500);
+  const maxChartVal = Math.max(...chartValuesArray, 1000);
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 w-full max-w-6xl mx-auto min-h-[calc(100vh-80px)] flex flex-col justify-start font-sans text-gray-800 antialiased selection:bg-teal-100">
@@ -202,19 +222,19 @@ export default function Dashboard() {
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           <button
             onClick={() => navigate('/orders')}
-            className="px-3.5 py-2 bg-gray-50 hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-3xs"
+            className="px-3.5 py-2 bg-white hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-3xs cursor-pointer active:scale-98"
           >
             <Plus size={12} /> New Order
           </button>
           <button
             onClick={() => navigate('/customers')}
-            className="px-3.5 py-2 bg-gray-50 hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-3xs"
+            className="px-3.5 py-2 bg-white hover:bg-teal-50 text-gray-700 hover:text-[#0a6c5f] border border-gray-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-3xs cursor-pointer active:scale-98"
           >
             <Plus size={12} /> Add Client
           </button>
           <button
             onClick={() => navigate('/inventory')}
-            className="px-3 py-2 bg-[#0a6c5f] hover:bg-[#075349] text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1 shadow-md"
+            className="px-3.5 py-2 bg-[#0a6c5f] hover:bg-[#075349] text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md cursor-pointer active:scale-98"
           >
             <Plus size={12} /> Add SKU
           </button>
@@ -235,7 +255,7 @@ export default function Dashboard() {
         </div>
       ) : (
         <>
-          {/* 2. AGGREGATE CORE METRICS CARD GRID */}
+          {/* 2. AGGREGATE CORE METRICS CARD GRID (UNIFIED TEAL VISUAL HARMONY) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8 w-full shrink-0">
             {/* CARD A: REVENUE */}
             <div 
@@ -244,7 +264,7 @@ export default function Dashboard() {
             >
               <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Gross Revenue</span>
-                <div className="w-7 h-7 bg-teal-50 rounded-lg flex items-center justify-center border border-teal-100/40 text-[#0a6c5f] group-hover:scale-105 transition-transform">
+                <div className="w-7 h-7 bg-teal-50/80 rounded-lg flex items-center justify-center border border-teal-100/40 text-[#0a6c5f] group-hover:scale-105 transition-transform">
                   <IndianRupee size={14} />
                 </div>
               </div>
@@ -253,20 +273,20 @@ export default function Dashboard() {
                   ₹{dashboardData.totalGrossRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
                 <div className="flex items-center justify-between pt-1.5">
-                  <span className="text-[10px] text-emerald-600 font-bold uppercase tracking-wide">Realized Volume</span>
+                  <span className="text-[10px] text-[#0a6c5f] font-bold uppercase tracking-wide">Realized Volume</span>
                   <ChevronRight size={12} className="text-gray-300 group-hover:text-[#0a6c5f] transition-colors" />
                 </div>
               </div>
             </div>
 
-            {/* CARD B: ORDERS */}
+            {/* CARD B: ORDERS (HARMONIZED VISUAL STYLE) */}
             <div 
               onClick={() => navigate('/orders')}
-              className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 hover:shadow-md transition-all duration-200 cursor-pointer group"
+              className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-[#0a6c5f]/40 hover:shadow-md transition-all duration-200 cursor-pointer group"
             >
               <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Orders</span>
-                <div className="w-7 h-7 bg-gray-50 rounded-lg flex items-center justify-center border border-gray-100 text-gray-400 group-hover:scale-105 transition-transform">
+                <div className="w-7 h-7 bg-teal-50/80 rounded-lg flex items-center justify-center border border-teal-100/40 text-[#0a6c5f] group-hover:scale-105 transition-transform">
                   <ShoppingCart size={14} />
                 </div>
               </div>
@@ -275,8 +295,8 @@ export default function Dashboard() {
                   {dashboardData.totalOrders}
                 </div>
                 <div className="flex items-center justify-between pt-1.5">
-                  <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wide">Ledger Entries Filed</span>
-                  <ChevronRight size={12} className="text-gray-300 group-hover:text-gray-600 transition-colors" />
+                  <span className="text-[10px] text-[#0a6c5f] font-bold uppercase tracking-wide">Ledger Entries Filed</span>
+                  <ChevronRight size={12} className="text-gray-300 group-hover:text-[#0a6c5f] transition-colors" />
                 </div>
               </div>
             </div>
@@ -284,11 +304,11 @@ export default function Dashboard() {
             {/* CARD C: CLIENTS */}
             <div 
               onClick={() => navigate('/customers')}
-              className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 hover:shadow-md transition-all duration-200 cursor-pointer group"
+              className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-[#0a6c5f]/40 hover:shadow-md transition-all duration-200 cursor-pointer group"
             >
               <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Active Clients</span>
-                <div className="w-7 h-7 bg-gray-50 rounded-lg flex items-center justify-center border border-gray-100 text-gray-400 group-hover:scale-105 transition-transform">
+                <div className="w-7 h-7 bg-teal-50/80 rounded-lg flex items-center justify-center border border-teal-100/40 text-[#0a6c5f] group-hover:scale-105 transition-transform">
                   <Users size={14} />
                 </div>
               </div>
@@ -297,8 +317,8 @@ export default function Dashboard() {
                   {dashboardData.activeClients}
                 </div>
                 <div className="flex items-center justify-between pt-1.5">
-                  <span className="text-[10px] text-emerald-600 font-bold uppercase tracking-wide">Identity Verified</span>
-                  <ChevronRight size={12} className="text-gray-300 group-hover:text-gray-600 transition-colors" />
+                  <span className="text-[10px] text-[#0a6c5f] font-bold uppercase tracking-wide">Identity Verified</span>
+                  <ChevronRight size={12} className="text-gray-300 group-hover:text-[#0a6c5f] transition-colors" />
                 </div>
               </div>
             </div>
@@ -306,11 +326,11 @@ export default function Dashboard() {
             {/* CARD D: SKUS */}
             <div 
               onClick={() => navigate('/inventory')}
-              className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-gray-300 hover:shadow-md transition-all duration-200 cursor-pointer group"
+              className="bg-white border border-gray-200/60 rounded-2xl p-6 shadow-3xs flex flex-col justify-between hover:border-[#0a6c5f]/40 hover:shadow-md transition-all duration-200 cursor-pointer group"
             >
               <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Secure Assets / SKU</span>
-                <div className="w-7 h-7 bg-gray-50 rounded-lg flex items-center justify-center border border-gray-100 text-gray-400 group-hover:scale-105 transition-transform">
+                <div className="w-7 h-7 bg-teal-50/80 rounded-lg flex items-center justify-center border border-teal-100/40 text-[#0a6c5f] group-hover:scale-105 transition-transform">
                   <Package size={14} />
                 </div>
               </div>
@@ -319,8 +339,8 @@ export default function Dashboard() {
                   {dashboardData.secureAssetsSku}
                 </div>
                 <div className="flex items-center justify-between pt-1.5">
-                  <span className="text-[10px] text-teal-600 font-bold uppercase tracking-wide">Catalog Asset Lines</span>
-                  <ChevronRight size={12} className="text-gray-300 group-hover:text-gray-600 transition-colors" />
+                  <span className="text-[10px] text-[#0a6c5f] font-bold uppercase tracking-wide">Catalog Asset Lines</span>
+                  <ChevronRight size={12} className="text-gray-300 group-hover:text-[#0a6c5f] transition-colors" />
                 </div>
               </div>
             </div>
@@ -394,7 +414,7 @@ export default function Dashboard() {
               <div className="pt-2" />
             </div>
 
-            {/* SECURITY AUDIT COMPLIANCE MODULE */}
+            {/* SECURITY AUDIT COMPLIANCE MODULE (DYNAMIC NOMINEE & VAULT STATUS) */}
             <div className="bg-white border border-gray-200/60 rounded-[2rem] p-8 shadow-xl shadow-gray-200/30 flex flex-col justify-between">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">Subsystem Security Matrix</span>
@@ -404,6 +424,7 @@ export default function Dashboard() {
                 </p>
 
                 <div className="mt-6 space-y-4">
+                  {/* Proxy / Nominee Status */}
                   <div className="flex items-center justify-between border-b border-gray-50 pb-3">
                     <div className="flex items-center gap-2.5">
                       <Users size={14} className="text-gray-400" />
@@ -411,23 +432,29 @@ export default function Dashboard() {
                     </div>
                     <span className={`text-[10px] font-bold border px-2 py-0.5 rounded-sm ${
                       dashboardData.nomineeStatus === 'No Nominee Registered'
-                        ? 'text-gray-500 bg-gray-50 border-gray-200'
+                        ? 'text-amber-700 bg-amber-50 border-amber-100'
                         : 'text-[#0a6c5f] bg-teal-50 border-teal-100'
                     }`}>
                       {dashboardData.nomineeStatus}
                     </span>
                   </div>
 
+                  {/* Dynamic Vault Status */}
                   <div className="flex items-center justify-between border-b border-gray-50 pb-3">
                     <div className="flex items-center gap-2.5">
-                      <ShieldCheck size={14} className="text-gray-400" />
+                      <Lock size={14} className="text-gray-400" />
                       <span className="text-xs font-semibold text-gray-600">Vault Infrastructure</span>
                     </div>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-sm">
-                      Encrypted / Secure
+                    <span className={`text-[10px] font-bold border px-2 py-0.5 rounded-sm ${
+                      dashboardData.isVaultArmed
+                        ? 'text-emerald-600 bg-emerald-50 border-emerald-100'
+                        : 'text-amber-700 bg-amber-50 border-amber-100'
+                    }`}>
+                      {dashboardData.isVaultArmed ? 'Vault Protocol Armed' : 'Unconfigured'}
                     </span>
                   </div>
 
+                  {/* Sync Protocol Status */}
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <Clock size={14} className="text-gray-400" />
@@ -441,7 +468,7 @@ export default function Dashboard() {
               </div>
 
               <div className="bg-gray-50/80 border border-gray-100 rounded-xl p-3.5 text-center text-[10px] font-semibold text-gray-500">
-                Data pipeline verified against live records
+                Data pipeline verified against live database records
               </div>
             </div>
           </div>
@@ -459,7 +486,7 @@ export default function Dashboard() {
                   </div>
                   <button 
                     onClick={() => navigate('/inventory')}
-                    className="text-[9px] font-bold text-teal-700 hover:underline uppercase"
+                    className="text-[9px] font-bold text-teal-700 hover:underline uppercase cursor-pointer"
                   >
                     View All
                   </button>
@@ -474,7 +501,7 @@ export default function Dashboard() {
                   <div className="space-y-2.5 max-h-[110px] overflow-y-auto pr-1">
                     {dashboardData.urgentAlerts.map((item, i) => (
                       <div key={i} className="flex justify-between items-center text-xs border-b border-gray-50/40 pb-2">
-                        <span className="font-semibold text-gray-800">{item.item_name || 'Unnamed Asset'}</span>
+                        <span className="font-semibold text-gray-800">{item.item_name || item.name || 'Unnamed Asset'}</span>
                         <span className="text-amber-600 bg-amber-50 border border-amber-100 px-2 py-0.5 rounded text-[10px] font-bold font-mono">
                           Stock: {item.quantity ?? 0}
                         </span>
@@ -495,7 +522,7 @@ export default function Dashboard() {
                   </div>
                   <button 
                     onClick={() => navigate('/orders')}
-                    className="text-[9px] font-bold text-teal-700 hover:underline uppercase"
+                    className="text-[9px] font-bold text-teal-700 hover:underline uppercase cursor-pointer"
                   >
                     View Orders
                   </button>
@@ -528,7 +555,7 @@ export default function Dashboard() {
                 </div>
                 <div className="text-xs text-gray-500 font-medium italic leading-relaxed bg-teal-50/30 p-3 rounded-xl border border-teal-100/30">
                   {dashboardData.totalOrders === 0 
-                    ? '"Awaiting live baseline input matrices. Seed operations inside Customers, Orders, or Inventory to train contextual heuristics."'
+                    ? '"Welcome to Virasat! System baseline active. Register customers, inventory SKUs, or orders to activate live executive telemetry models."'
                     : `"Tracking distribution velocities across ${dashboardData.activeClients} active profiles. Realized order aggregation optimizes capital reserves to ₹${dashboardData.totalGrossRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}."`}
                 </div>
               </div>
